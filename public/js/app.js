@@ -2952,6 +2952,8 @@ function weatherWords(w, lang) {
 // =================== Speedometer daily target & live pace gauge ===================
 const GOAL_ARC_LEN = 433.54;
 const GOAL_DEFAULT = 800;
+// Orange target icon shown on the left of the daily-target pill (matches the markup in index.html).
+const GOAL_ICON = '<svg class="hd-goal-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="13.5" r="8" fill="none" stroke="#FFA83C" stroke-width="2.3"/><circle cx="10.5" cy="13.5" r="3.6" fill="none" stroke="#FFDD9E" stroke-width="2.3"/><circle cx="10.5" cy="13.5" r="1.2" fill="#FFF6E7"/><path d="M10.5 13.5 21 2" stroke="#FFF6E7" stroke-width="2.2" stroke-linecap="round"/><path d="M21 2l-3.6 1.3M21 2l-1.1 3.7" stroke="#FFF6E7" stroke-width="2.2" stroke-linecap="round"/></svg>';
 
 function getDailyGoal() {
   const g = Number(hm.s?.dailyGoal);
@@ -2982,9 +2984,10 @@ function updateGoalGauge(today = hm.today || { earnings: 0, entries: [] }) {
   if (btn) {
     const pace = calcPacePerHr(today.entries);
     btn.classList.toggle('hit', earned >= goal);
-    const head = earned >= goal ? `✅ ${inr(goal)}` : `🎯 ${inr(goal)}`;
-    const sub = earned >= goal ? `hit!${pace ? ` · ₹${pace}/hr` : ''}` : `💧 ${pct}%${pace ? ` · ₹${pace}/hr` : ''}`;
-    btn.innerHTML = `<b>${head}</b><small>${sub}</small>`;
+    const sub = earned >= goal
+      ? `✅ hit!${pace ? ` · ₹${pace}/hr` : ''}`
+      : `💧 ${pct}%${pace ? ` · ₹${pace}/hr` : ''}`;
+    btn.innerHTML = `${GOAL_ICON}<span class="hd-goal-txt"><b>${inr(goal)}</b><small>${sub}</small></span>`;
   }
 }
 
