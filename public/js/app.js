@@ -56,7 +56,7 @@ async function getVoiceConfig() {
 }
 async function hasSarvam() { return (await getVoiceConfig()).sarvam; }
 // Warm config cache on load so the first voice reply never stalls on /api/config.
-setTimeout(() => { getVoiceConfig().catch(() => {}); }, 0);
+setTimeout(() => { getVoiceConfig().catch(() => { }); }, 0);
 let voiceList = [];
 function voicesReady() {
   const synth = window.speechSynthesis;
@@ -110,7 +110,7 @@ function setTheme(theme, chosen = true) {
   document.body.classList.toggle('dark-mode', isDark);
   if (chosen) {
     try { localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch { /* storage off */ }
-    try { saveSettings({ theme }); } catch {}
+    try { saveSettings({ theme }); } catch { }
   }
   const btn = $('hm-theme-btn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
@@ -122,7 +122,7 @@ function toggleTheme() {
   const current = document.body.classList.contains('dark-mode') ? 'dark' : 'light';
   setTheme(current === 'dark' ? 'light' : 'dark');
 }
-try { setTheme(getTheme(), false); } catch {}
+try { setTheme(getTheme(), false); } catch { }
 setTimeout(() => {
   $('hm-theme-btn')?.addEventListener('click', toggleTheme);
 }, 200);
@@ -194,10 +194,10 @@ const liveRecs = new Set();
 });
 let talkSeq = 0; // a newer talk() or an interrupt makes older ones stop (no overlapping voices)
 function stopActiveAudio() {
-  try { if (onlineSayCancel) onlineSayCancel(); } catch {}
-  try { window.speechSynthesis?.cancel(); } catch {}
-  try { if (voiceAudio) { voiceAudio.pause(); voiceAudio.currentTime = 0; } } catch {}
-  try { stopSpeaking(); } catch {}
+  try { if (onlineSayCancel) onlineSayCancel(); } catch { }
+  try { window.speechSynthesis?.cancel(); } catch { }
+  try { if (voiceAudio) { voiceAudio.pause(); voiceAudio.currentTime = 0; } } catch { }
+  try { stopSpeaking(); } catch { }
 }
 function interruptSpeech() {
   talkSeq += 1;
@@ -1533,7 +1533,7 @@ function startDashboardVoice() {
 function stopDashboardVoice() {
   homeVoiceActive = false;
   if (homeRec) {
-    try { homeRec.abort(); } catch {}
+    try { homeRec.abort(); } catch { }
     homeRec = null;
   }
   $('hm-orb')?.classList.remove('listening');
@@ -1858,7 +1858,7 @@ function setupCrashDetection() {
       if (!motionAttached) {
         DeviceMotionEvent.requestPermission().then((st) => {
           if (st === 'granted') attachMotionListener();
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }, { once: true });
   } else if (typeof window.DeviceMotionEvent !== 'undefined') {
@@ -2054,7 +2054,7 @@ async function triggerEmergencyCall(cfg, lang) {
   // Immediate auto-dial on mobile without artificial delay
   // (phones only: a laptop has no dialer, and opening tel: there would replace the page)
   if (first && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) {
-    try { window.location.href = `tel:${first.phone}`; } catch {}
+    try { window.location.href = `tel:${first.phone}`; } catch { }
   }
 
   // Location, then the server SMS (only if the server really sends it), else the phone's SMS app
@@ -2536,7 +2536,7 @@ async function routeHeard(heard, { quiet = false } = {}) {
   // Just a place name ("Thrithala", "go to Kochi") starts a ride. Never a question, a sentence or background noise.
   const cleanPlace = extractPlace(heard);
   if (!quiet && cleanPlace && cleanPlace.length >= 3 && !hasNumber && !QUESTION.test(heard)
-      && heard.split(/\s+/).length <= 4) {
+    && heard.split(/\s+/).length <= 4) {
     stopDashboardVoice();
     startRide(cleanPlace);
     return;
@@ -2626,7 +2626,7 @@ const sT = (k) => (SETTINGS_I18N[pf.lang] || SETTINGS_I18N['en-IN'])[k] || SETTI
 async function openSettingsMenu() {
   closePanel();
   let s = hm.s || {};
-  try { s = { ...s, ...(await getSettings()) }; hm.s = s; } catch {}
+  try { s = { ...s, ...(await getSettings()) }; hm.s = s; } catch { }
   panel((p) => {
     p.append(el('h3', 'hm-ph', `⚙️ ${sT('title')}`));
     const wrap = el('div', 'st-panel');
@@ -2982,11 +2982,9 @@ function updateGoalGauge(today = hm.today || { earnings: 0, entries: [] }) {
   if (btn) {
     const pace = calcPacePerHr(today.entries);
     btn.classList.toggle('hit', earned >= goal);
-    if (earned >= goal) {
-      btn.textContent = `✅ ${inr(goal)} hit!${pace ? ` · ₹${pace}/hr` : ''}`;
-    } else {
-      btn.textContent = `🎯 ${inr(goal)} · ${pct}%${pace ? ` · ₹${pace}/hr` : ''}`;
-    }
+    const head = earned >= goal ? `✅ ${inr(goal)}` : `🎯 ${inr(goal)}`;
+    const sub = earned >= goal ? `hit!${pace ? ` · ₹${pace}/hr` : ''}` : `💧 ${pct}%${pace ? ` · ₹${pace}/hr` : ''}`;
+    btn.innerHTML = `<b>${head}</b><small>${sub}</small>`;
   }
 }
 
@@ -3301,7 +3299,7 @@ async function showRouteWeather(place) {
       const sub = $('hm-route-sub');
       if (sub) sub.textContent = `${weatherIcon(w.code, w.day)} ${w.temp}°C · ${words.desc}`;
     }
-  } catch {}
+  } catch { }
 }
 
 // "Not okay" in 10 languages: always means help, never cancel
