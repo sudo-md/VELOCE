@@ -2960,20 +2960,10 @@ function getDailyGoal() {
   return Number.isFinite(g) && g >= 100 && g <= 50000 ? Math.round(g) : GOAL_DEFAULT;
 }
 
-function calcPacePerHr(entries = []) {
-  const earns = entries.filter((e) => e && e.type === 'earning' && e.ts).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-  if (earns.length < 2) return 0;
-  const spanHrs = (Date.now() - Date.parse(earns[0].ts)) / 3600e3;
-  if (spanHrs < 0.25) return 0; // wait 15 min so pace isn't wildly inflated
-  const total = earns.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-  return Math.round(total / spanHrs);
-}
-
 function updateGoalGauge(today = hm.today || { earnings: 0, entries: [] }) {
   const goal = getDailyGoal();
   const earned = Math.max(0, Number(today.earnings) || 0);
   const ratio = Math.min(1, earned / goal);
-  const pct = Math.round((earned / goal) * 100);
   const arc = $('hd-arc');
   if (arc) {
     arc.style.strokeDasharray = String(GOAL_ARC_LEN);
@@ -2982,12 +2972,8 @@ function updateGoalGauge(today = hm.today || { earnings: 0, entries: [] }) {
   }
   const btn = $('hd-goal');
   if (btn) {
-    const pace = calcPacePerHr(today.entries);
     btn.classList.toggle('hit', earned >= goal);
-    const sub = earned >= goal
-      ? `✅ hit!${pace ? ` · ₹${pace}/hr` : ''}`
-      : `💧 ${pct}%${pace ? ` · ₹${pace}/hr` : ''}`;
-    btn.innerHTML = `${GOAL_ICON}<span class="hd-goal-txt"><b>${inr(goal)}</b><small>${sub}</small></span>`;
+    btn.innerHTML = `${GOAL_ICON}<b>${inr(goal)}</b>`;
   }
 }
 
