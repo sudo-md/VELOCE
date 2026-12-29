@@ -34,6 +34,8 @@ const I18N = {
     send: 'Pour', safe: 'Stay safe', same: 'Same', help: 'Helpful',
     cleared: 'Cleared ✓', clearedToast: 'Alert marked cleared',
     onlineNow: '{n} online now', nearYou: '{n} near you', onRoute: '{n} on your route',
+    viewMembers: 'View members', hideMembers: 'Hide members', membersTitle: '{n} members online',
+    membersUnavailable: 'Online member list unavailable', memberFallback: 'Rider',
     sample: 'Sample', back: 'Back',
     listening: 'Listening… speak your note',
     empty: 'Be the first to pour a note today',
@@ -60,6 +62,8 @@ const I18N = {
     send: 'शेयर', safe: 'ध्यान रखें', same: 'मेरे जैसा', help: 'मददगार',
     cleared: 'साफ़ हुआ ✓', clearedToast: 'अलर्ट हटा दिया गया',
     onlineNow: '{n} अभी ऑनलाइन', nearYou: '{n} पास में', onRoute: '{n} आपके रूट पर',
+    viewMembers: 'सदस्य देखें', hideMembers: 'सदस्य छिपाएँ', membersTitle: '{n} सदस्य ऑनलाइन',
+    membersUnavailable: 'ऑनलाइन सदस्यों की सूची उपलब्ध नहीं है', memberFallback: 'राइडर',
     sample: 'उदाहरण', back: 'पीछे',
     listening: 'सुन रहे हैं… अपनी बात बोलिए',
     empty: 'आज पहला नोट शेयर करें',
@@ -86,6 +90,8 @@ const I18N = {
     send: 'പങ്കിടൂ', safe: 'സൂക്ഷിക്കൂ', same: 'അതേ പോലെ', help: 'സഹായകരം',
     cleared: 'മാറി ✓', clearedToast: 'അലേർട്ട് നീക്കം ചെയ്തു',
     onlineNow: '{n} പേർ ഓൺലൈനിൽ', nearYou: '{n} അടുത്തുണ്ട്', onRoute: '{n} നിങ്ങളുടെ റൂട്ടിൽ',
+    viewMembers: 'അംഗങ്ങളെ കാണുക', hideMembers: 'അംഗങ്ങളെ മറയ്ക്കുക', membersTitle: '{n} പേർ ഓൺലൈനിൽ',
+    membersUnavailable: 'ഓൺലൈൻ അംഗങ്ങളുടെ പട്ടിക ലഭ്യമല്ല', memberFallback: 'റൈഡർ',
     sample: 'മാതൃക', back: 'പിന്നോട്ട്',
     listening: 'കേൾക്കുന്നു… സംസാരിക്കൂ',
     empty: 'ഇന്ന് ആദ്യ കുറിപ്പ് പങ്കിടൂ',
@@ -112,6 +118,8 @@ const I18N = {
     send: 'பகிர்', safe: 'கவனம்', same: 'எனக்கும்', help: 'உதவியாக இருந்தது',
     cleared: 'சரியானது ✓', clearedToast: 'எச்சரிக்கை நீக்கப்பட்டது',
     onlineNow: '{n} பேர் ஆன்லைனில்', nearYou: '{n} அருகில்', onRoute: '{n} உங்கள் வழியில்',
+    viewMembers: 'உறுப்பினர்களைப் பார்க்கவும்', hideMembers: 'உறுப்பினர்களை மறைக்கவும்', membersTitle: '{n} பேர் ஆன்லைனில்',
+    membersUnavailable: 'ஆன்லைன் உறுப்பினர் பட்டியல் கிடைக்கவில்லை', memberFallback: 'ரைடர்',
     sample: 'மாதிரி', back: 'பின்செல்',
     listening: 'கேட்கிறேன்… பேசுங்கள்',
     empty: 'இன்று முதல் குறிப்பைப் பகிருங்கள்',
@@ -138,6 +146,8 @@ const I18N = {
     send: 'పంచుకో', safe: 'జాగ్రత్త', same: 'నాకూ అదే', help: 'ఉపయోగకరం',
     cleared: 'తొలగిపోయింది ✓', clearedToast: 'అలర్ట్ క్లియర్ అయింది',
     onlineNow: '{n} ఆన్‌లైన్‌లో', nearYou: '{n} దగ్గరలో', onRoute: '{n} మీ రూట్‌లో',
+    viewMembers: 'సభ్యులను చూడండి', hideMembers: 'సభ్యులను దాచండి', membersTitle: '{n} మంది ఆన్‌లైన్‌లో',
+    membersUnavailable: 'ఆన్‌లైన్ సభ్యుల జాబితా అందుబాటులో లేదు', memberFallback: 'రైడర్',
     sample: 'నమూనా', back: 'వెనుకకు',
     listening: 'వింటున్నాను… చెప్పండి',
     empty: 'ఈరోజు మొదటి నోట్ పంచుకోండి',
@@ -164,6 +174,8 @@ const I18N = {
     send: 'ಹಂಚಿ', safe: 'ಜಾಗ್ರತೆ', same: 'ನನಗೂ ಹಾಗೆ', help: 'ಸಹಾಯಕ',
     cleared: 'ಸರಿಹೋಯಿತು ✓', clearedToast: 'ಎಚ್ಚರಿಕೆ ತೆರವಾಗಿದೆ',
     onlineNow: '{n} ಆನ್‌ಲೈನ್', nearYou: '{n} ಹತ್ತಿರ', onRoute: '{n} ನಿಮ್ಮ ದಾರಿಯಲ್ಲಿ',
+    viewMembers: 'ಸದಸ್ಯರನ್ನು ನೋಡಿ', hideMembers: 'ಸದಸ್ಯರನ್ನು ಮರೆಮಾಡಿ', membersTitle: '{n} ಸದಸ್ಯರು ಆನ್‌ಲೈನ್',
+    membersUnavailable: 'ಆನ್‌ಲೈನ್ ಸದಸ್ಯರ ಪಟ್ಟಿ ಲಭ್ಯವಿಲ್ಲ', memberFallback: 'ರೈಡರ್',
     sample: 'ಮಾದರಿ', back: 'ಹಿಂದೆ',
     listening: 'ಕೇಳುತ್ತಿದ್ದೇನೆ… ಮಾತನಾಡಿ',
     empty: 'ಇಂದು ಮೊದಲ ನೋಟ್ ಹಂಚಿಕೊಳ್ಳಿ',
@@ -190,6 +202,8 @@ const I18N = {
     send: 'शेअर', safe: 'काळजी घ्या', same: 'अगदी बरोबर', help: 'उपयुक्त',
     cleared: 'मोकळे ✓', clearedToast: 'अलर्ट काढला',
     onlineNow: '{n} आत्ता ऑनलाइन', nearYou: '{n} जवळ', onRoute: '{n} तुमच्या मार्गावर',
+    viewMembers: 'सदस्य पाहा', hideMembers: 'सदस्य लपवा', membersTitle: '{n} सदस्य ऑनलाइन',
+    membersUnavailable: 'ऑनलाइन सदस्यांची यादी उपलब्ध नाही', memberFallback: 'रायडर',
     sample: 'नमुना', back: 'मागे',
     listening: 'ऐकत आहे… बोला',
     empty: 'आजची पहिली नोंद करा',
@@ -216,6 +230,8 @@ const I18N = {
     send: 'পোস্ট', safe: 'সাবধানে থাকুন', same: 'একই অবস্থা', help: 'উপকারী',
     cleared: 'ঠিক হয়েছে ✓', clearedToast: 'সতর্কতা সরানো হয়েছে',
     onlineNow: '{n} জন অনলাইনে', nearYou: '{n} কাছে', onRoute: '{n} আপনার রুটে',
+    viewMembers: 'সদস্যদের দেখুন', hideMembers: 'সদস্যদের লুকান', membersTitle: '{n} জন অনলাইনে',
+    membersUnavailable: 'অনলাইন সদস্যদের তালিকা পাওয়া যাচ্ছে না', memberFallback: 'রাইডার',
     sample: 'নমুনা', back: 'পিছনে',
     listening: 'শুনছি… বলুন',
     empty: 'আজ প্রথম নোটটি শেয়ার করুন',
@@ -242,6 +258,8 @@ const I18N = {
     send: 'શેર', safe: 'ધ્યાન રાખજો', same: 'એવું જ', help: 'મદદરૂપ',
     cleared: 'સાફ થયું ✓', clearedToast: 'એલર્ટ હટાવ્યું',
     onlineNow: '{n} ઓનલાઇન', nearYou: '{n} નજીક', onRoute: '{n} તમારા રૂટ પર',
+    viewMembers: 'સભ્યો જુઓ', hideMembers: 'સભ્યો છુપાવો', membersTitle: '{n} સભ્યો ઓનલાઇન',
+    membersUnavailable: 'ઓનલાઇન સભ્યોની યાદી ઉપલબ્ધ નથી', memberFallback: 'રાઇડર',
     sample: 'નમૂનો', back: 'પાછળ',
     listening: 'સાંભળું છું… બોલો',
     empty: 'આજે પહેલી નોટ શેર કરો',
@@ -268,6 +286,8 @@ const I18N = {
     send: 'ਸਾਂਝਾ ਕਰੋ', safe: 'ਧਿਆਨ ਰੱਖੋ', same: 'ਮੇਰੇ ਵਾਂਗ', help: 'ਮਦਦਗਾਰ',
     cleared: 'ਸਾਫ਼ ਹੋਇਆ ✓', clearedToast: 'ਅਲਰਟ ਹਟਾਇਆ ਗਿਆ',
     onlineNow: '{n} ਆਨਲਾਈਨ', nearYou: '{n} ਨੇੜੇ', onRoute: '{n} ਤੁਹਾਡੇ ਰੂਟ ਤੇ',
+    viewMembers: 'ਮੈਂਬਰ ਵੇਖੋ', hideMembers: 'ਮੈਂਬਰ ਲੁਕਾਓ', membersTitle: '{n} ਮੈਂਬਰ ਆਨਲਾਈਨ',
+    membersUnavailable: 'ਆਨਲਾਈਨ ਮੈਂਬਰਾਂ ਦੀ ਸੂਚੀ ਉਪਲਬਧ ਨਹੀਂ', memberFallback: 'ਰਾਈਡਰ',
     sample: 'ਨਮੂਨਾ', back: 'ਪਿੱਛੇ',
     listening: 'ਸੁਣ ਰਹੇ ਹਾਂ… ਬੋਲੋ',
     empty: 'ਅੱਜ ਪਹਿਲਾ ਨੋਟ ਸਾਂਝਾ ਕਰੋ',
@@ -451,6 +471,9 @@ let cp = {
   onlineNow: 0,
   nearbyCount: 0,
   onMyRoute: 0,
+  onlineMembers: [],
+  onlineMembersAvailable: false,
+  showMembers: false,
   myMood: null,
   anon: false,
   kindOverride: null,
@@ -521,6 +544,10 @@ function stopRadio() {
   if (lbl) lbl.textContent = t(lang, 'offAir');
   document.querySelectorAll('.cp-note.speaking').forEach((n) => n.classList.remove('speaking'));
 }
+if (typeof window !== 'undefined') {
+  window.addEventListener('veloce-app-voice', stopRadio);
+  window.addEventListener('veloce-interrupt', stopRadio);
+}
 
 function dominantMood(moods) {
   let best = null;
@@ -581,6 +608,34 @@ function buildChaiGlassSvg(moods) {
     </svg>`;
 }
 
+function renderOnlineMembers() {
+  const lang = cp.ctx?.lang || 'en-IN';
+  const count = Math.max(1, cp.onlineNow || 1);
+  const toggle = document.getElementById('cp-members-toggle');
+  const panel = document.getElementById('cp-members-panel');
+  if (!toggle || !panel) return;
+
+  toggle.textContent = `👥 ${t(lang, cp.showMembers ? 'hideMembers' : 'viewMembers')}`;
+  toggle.setAttribute('aria-expanded', String(cp.showMembers));
+  panel.hidden = !cp.showMembers;
+  if (!cp.showMembers) return;
+
+  const title = document.getElementById('cp-members-title');
+  const list = document.getElementById('cp-members-list');
+  if (!title || !list) return;
+  title.textContent = t(lang, 'membersTitle', { n: count });
+  list.replaceChildren();
+  if (!cp.onlineMembersAvailable || !cp.onlineMembers.length) {
+    list.append(el('li', 'cp-members-message', t(lang, 'membersUnavailable')));
+    return;
+  }
+  cp.onlineMembers.forEach(({ name }) => {
+    const item = el('li', 'cp-member');
+    item.append(el('span', 'cp-member-dot'), el('span', 'cp-member-name', name || t(lang, 'memberFallback')));
+    list.append(item);
+  });
+}
+
 function updateHero() {
   const lang = cp.ctx?.lang || 'en-IN';
   const glass = document.getElementById('cp-glass-wrap');
@@ -595,6 +650,7 @@ function updateHero() {
     if (cp.onMyRoute > 0) parts.push(t(lang, 'onRoute', { n: cp.onMyRoute }));
     meta.textContent = parts.join(' · ');
   }
+  renderOnlineMembers();
 
   const dom = dominantMood(cp.moods);
   const moodLine = document.getElementById('cp-mood-line');
@@ -778,6 +834,8 @@ async function fetchCommunity() {
   try {
     const params = new URLSearchParams();
     params.set('cid', getClientId());
+    const name = String(cp.ctx?.name || '').trim().split(/\s+/)[0];
+    if (name) params.set('name', name);
     if (cp.here) {
       params.set('lat', cp.here.lat.toFixed(3));
       params.set('lng', cp.here.lon.toFixed(3));
@@ -790,6 +848,10 @@ async function fetchCommunity() {
     cp.posts = Array.isArray(j.posts) ? j.posts : [];
     if (j.moods) cp.moods = j.moods;
     cp.onlineNow = Number(j.onlineNow) || 1;
+    cp.onlineMembersAvailable = Array.isArray(j.onlineMembers);
+    cp.onlineMembers = cp.onlineMembersAvailable
+      ? j.onlineMembers.filter((member) => member && typeof member.name === 'string').map((member) => ({ name: member.name.slice(0, 40) }))
+      : [];
     cp.nearbyCount = Number(j.nearbyCount) || 0;
     cp.onMyRoute = Number(j.onMyRoute) || 0;
     saveLocal({ posts: cp.posts, moods: cp.moods });
@@ -896,7 +958,12 @@ async function toggleRadio() {
     const view = displayText(p, lang);
     const sayLang = view.translated ? lang : (p.lang || lang);
     const intro = p.kind === 'alert' ? `${t(lang, 'alert')}. ` : p.kind === 'feeling' ? '' : `${t(lang, 'tip')}. `;
-    try { await cp.ctx?.talk?.(`${intro}${view.text}`, sayLang); } catch {}
+    try {
+      window.__veloceRadioSpeaking = true;
+      await cp.ctx?.talk?.(`${intro}${view.text}`, sayLang);
+    } catch {} finally {
+      window.__veloceRadioSpeaking = false;
+    }
     if (cp.radioStop || !cp.open) break;
     await new Promise((r) => setTimeout(r, 380));
   }
@@ -935,12 +1002,30 @@ function buildScreen(ctx) {
   const heroCopy = el('div', 'cp-hero-copy');
   const metaEl = el('div', 'cp-pulse-meta', `🟢 ${t(lang, 'onlineNow', { n: 1 })}`);
   metaEl.id = 'cp-pulse-meta';
+  const membersToggle = el('button', 'cp-members-toggle');
+  membersToggle.type = 'button';
+  membersToggle.id = 'cp-members-toggle';
+  membersToggle.setAttribute('aria-controls', 'cp-members-panel');
+  membersToggle.onclick = () => {
+    cp.showMembers = !cp.showMembers;
+    renderOnlineMembers();
+  };
   const moodLine = el('h2', 'cp-mood-line', t(lang, 'moodQ'));
   moodLine.id = 'cp-mood-line';
   const hint = el('p', 'cp-mood-hint', t(lang, 'moodHint'));
-  heroCopy.append(metaEl, moodLine, hint);
+  heroCopy.append(metaEl, membersToggle, moodLine, hint);
   heroTop.append(glassWrap, heroCopy);
   hero.append(heroTop);
+
+  const memberPanel = el('div', 'cp-members-panel');
+  memberPanel.id = 'cp-members-panel';
+  memberPanel.hidden = true;
+  const memberTitle = el('h3', 'cp-members-title');
+  memberTitle.id = 'cp-members-title';
+  const memberList = el('ul', 'cp-members-list');
+  memberList.id = 'cp-members-list';
+  memberPanel.append(memberTitle, memberList);
+  hero.append(memberPanel);
 
   const moodRow = el('div', 'cp-moods');
   for (const m of MOODS) {
@@ -1063,6 +1148,7 @@ export function closeChaiPoint() {
 export async function openChaiPoint(ctx) {
   cp.ctx = ctx;
   cp.open = true;
+  cp.showMembers = false;
   const cached = loadLocal();
   cp.posts = cached.posts || [];
   cp.moods = cached.moods || { good: 0, busy: 0, tough: 0, tired: 0 };

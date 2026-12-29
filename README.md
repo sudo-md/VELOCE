@@ -6,9 +6,10 @@
 
 **Built during Craftathon (from 25 Dec 2026)**
 
-- Chai Point: a voice community for riders, with road alerts, tips, shift moods and Rider Radio, in 10 languages. Notes are translated into each rider's language, and the screen shows who is online, nearby and on the same route (Swadhiga).
+- Chai Point: a voice community for riders, with road alerts, tips, shift moods and Rider Radio, in 10 languages. Notes are translated into each rider's language; its live roster shows profile first names and the online count, plus nearby and same-route counts, without returning member IDs or locations (Swadhiga).
 - Anonymous Chai Point notes carry no location.
 - Try demo: one tap opens the app with made-up data, no OTP. It never syncs and has no emergency contacts.
+- Faster voice: replies start playing while Sarvam is still making them, repeated phrases play at once, and phones without a voice for the language no longer wait before each reply.
 - New home screen: a speedometer half-circle with today's earnings in the middle, and a toolbar with a big voice button. SOS is one tap at the top.
 - Past deliveries: every finished trip with date, time, place and money earned, for 7 days, 30 days or all. It works offline and opens by voice ("past deliveries") in 10 languages. The place name stays on the phone.
 

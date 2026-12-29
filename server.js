@@ -14,20 +14,41 @@ const state = { db: null }; // set once the database is open
 // The key is read from the environment on the server only. It is never sent to the browser.
 const sarvamKey = () => (process.env.SARVAM_API_KEY || '').trim();
 const hasSarvamKey = () => Boolean(sarvamKey());
+// Google Routes/Places server key stays on the server. Only the restricted browser key goes to /api/config.
+const googleRoutesKey = () => (process.env.GOOGLE_ROUTES_KEY || '').trim();
+const googleMapsBrowserKey = () => (process.env.GOOGLE_MAPS_BROWSER_KEY || '').trim();
 const SARVAM_BASE = (process.env.SARVAM_API_BASE || 'https://api.sarvam.ai').replace(/\/+$/, '');
 const TTS_MODEL = (process.env.SARVAM_TTS_MODEL || '').trim(); // empty = Sarvam's default (bulbul:v3)
 const TTS_SPEAKER = (process.env.SARVAM_TTS_SPEAKER || '').trim(); // empty = the model's default voice
 const TTS_TIMEOUT_MS = 15000;
 const TTS_MAX_CHARS = 2500; // Sarvam's limit per request
 
+async function outsideFetch(service, url, options) {
+  const start = performance.now();
+  try {
+    const res = await fetch(url, options);
+    console.log(`[outside-api] service=${service} duration_ms=${Math.round(performance.now() - start)} status=${res.status}`);
+    return res;
+  } catch (err) {
+    console.log(`[outside-api] service=${service} duration_ms=${Math.round(performance.now() - start)} status=${err?.name || 'network_error'}`);
+    throw err;
+  }
+}
+
 // Languages Sarvam TTS supports.
 const TTS_LANGS = new Set(['bn-IN', 'en-IN', 'gu-IN', 'hi-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'od-IN', 'pa-IN', 'ta-IN', 'te-IN']);
 
 app.disable('x-powered-by');
 
-// Tells the client which voice engine to use. Never exposes the key itself.
+// Tells the client which voice engine and optional browser map key to use. Never exposes server keys.
 app.get('/api/config', (_req, res) => {
-  res.json({ sarvam: hasSarvamKey(), ask: hasSarvamKey(), translate: hasSarvamKey() });
+  res.json({
+    sarvam: hasSarvamKey(),
+    ask: hasSarvamKey(),
+    translate: hasSarvamKey(),
+    mapsBrowserKey: googleMapsBrowserKey() || null,
+    googleRoutes: Boolean(googleRoutesKey()),
+  });
 });
 
 app.get('/api/health', (_req, res) => {
@@ -35,7 +56,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ---------- Text to speech (Sarvam Bulbul) ----------
-// POST /api/tts  {text, lang}  ->  audio/wav bytes
+// POST /api/tts  {text, lang}  ->  audio/mpeg, sent on as Sarvam makes it (or audio/wav from the older one-piece API)
 // Errors are JSON {error}: 400 bad input, 503 key not set, 402/429 passed through from Sarvam,
 // 502 other Sarvam failures, 504 timeout. public/js/voice.js falls back to the browser voice on any error.
 
@@ -50,7 +71,7 @@ async function callSarvamTts(body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TTS_TIMEOUT_MS);
   try {
-    const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
+    const res = await outsideFetch('Sarvam', `${SARVAM_BASE}/text-to-speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey() },
       body: JSON.stringify(body),
@@ -64,11 +85,57 @@ async function callSarvamTts(body) {
   }
 }
 
+// Short replies ("Done", "Going to…") are said again and again: keep the last ones in memory, so they play at once and cost nothing.
+const TTS_CACHE_MAX = 200;
+const TTS_CACHE_CHARS = 200;
+const ttsCache = new Map(); // `${lang}|${text}` -> mp3 Buffer, oldest first
+function cacheTts(key, buf) {
+  ttsCache.delete(key);
+  ttsCache.set(key, buf);
+  if (ttsCache.size > TTS_CACHE_MAX) ttsCache.delete(ttsCache.keys().next().value);
+}
+
+// Streams the voice to the phone while Sarvam is still making it, so speaking starts with the first piece.
+// Returns true when the reply was handled; false = nothing sent yet, use the one-piece API below.
+async function streamSarvamTts(body, key, res) {
+  const ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(), TTS_TIMEOUT_MS);
+  res.on('close', () => ctrl.abort()); // the rider tapped away: stop paying for the rest
+  try {
+    const r = await outsideFetch('Sarvam', `${SARVAM_BASE}/text-to-speech/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey() },
+      body: JSON.stringify({ ...body, output_audio_codec: 'mp3', output_audio_bitrate: '64k' }), // small, for mobile data
+      signal: ctrl.signal,
+    });
+    if (!r.ok || !r.body || !/audio/i.test(r.headers.get('content-type') || '')) { await r.body?.cancel().catch(() => {}); return false; }
+    const parts = [];
+    for await (const chunk of r.body) {
+      const buf = Buffer.from(chunk);
+      if (!buf.length) continue;
+      if (!parts.length) res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      parts.push(buf);
+      res.write(buf);
+      clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), TTS_TIMEOUT_MS);
+    }
+    if (!parts.length) return false;
+    res.end();
+    if (chars(body.text) <= TTS_CACHE_CHARS) cacheTts(key, Buffer.concat(parts));
+    return true;
+  } catch (err) {
+    if (res.headersSent) { res.destroy(); return true; } // cut off half-way: the phone sees the error
+    if (res.destroyed) return true;
+    console.warn(`TTS stream ${err?.name === 'AbortError' ? 'timeout' : 'network error'}, using the one-piece voice`);
+    return false;
+  } finally { clearTimeout(timer); }
+}
+
 const sarvamMessage = (data) =>
   (typeof data?.error === 'string' ? data.error : data?.error?.message) || data?.message || data?.detail || '';
 
 app.post('/api/tts', express.json({ limit: '32kb' }), async (req, res) => {
   if (!hasSarvamKey()) return res.status(503).json({ error: 'key not set' });
+  if (!allow(`tts:${req.ip}`, 60, 60e3)) return res.status(429).json({ error: 'too many voice requests, try again shortly' });
 
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   if (!text) return res.status(400).json({ error: 'text is required' });
@@ -79,6 +146,14 @@ app.post('/api/tts', express.json({ limit: '32kb' }), async (req, res) => {
   const body = { text, language_code: lang };
   if (TTS_MODEL) body.model = TTS_MODEL;
   if (TTS_SPEAKER) body.speaker = TTS_SPEAKER;
+
+  const key = `${lang}|${text}`;
+  const saved = ttsCache.get(key);
+  if (saved) {
+    cacheTts(key, saved); // most recently used
+    return res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' }).send(saved);
+  }
+  if (await streamSarvamTts(body, key, res)) return undefined;
 
   let result;
   try {
@@ -165,7 +240,7 @@ app.post('/api/stt', (req, res, next) => {
   let status;
   let data = null;
   try {
-    const r = await fetch(`${SARVAM_BASE}/speech-to-text`, {
+    const r = await outsideFetch('Sarvam', `${SARVAM_BASE}/speech-to-text`, {
       method: 'POST',
       headers: { 'api-subscription-key': sarvamKey() },
       body: form,
@@ -266,7 +341,7 @@ async function fast2sms(body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10000);
   try {
-    const res = await fetch(FAST2SMS_URL, {
+    const res = await outsideFetch('Fast2SMS', FAST2SMS_URL, {
       method: 'POST',
       headers: { authorization: smsKey(), 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body),
@@ -333,7 +408,7 @@ function validateProfile(body) {
   if ('contacts' in body) {
     const list = body.contacts ?? [];
     if (!Array.isArray(list)) return { error: 'contacts must be a list' };
-    if (list.length > 2) return { error: 'at most 2 emergency contacts' };
+    if (list.length > 1) return { error: 'at most 1 emergency contact' };
     const clean = [];
     for (const c of list) {
       if (!isPlainObject(c)) return { error: 'each contact needs a name and phone' };
@@ -377,13 +452,14 @@ function validEntry(e) {
 
 function profileOut(u) {
   const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
+  const contacts = parse(u.contacts_json, []);
   return {
     name: u.name || '',
     age: u.age == null ? null : Number(u.age),
     lang: u.lang || '',
     vehicleNo: u.vehicle_no || '',
     insurance: parse(u.insurance_json, {}),
-    contacts: parse(u.contacts_json, []),
+    contacts: Array.isArray(contacts) ? contacts.slice(0, 1) : [],
     phoneMasked: u.phone_masked,
   };
 }
@@ -573,7 +649,7 @@ async function triggerOutboundVoiceCall({ to, who, where, vehicleNo }) {
     const safeWho = String(who).replace(/[<>&"']/g, ' '); // the rider's name goes inside XML
     const twiml = `<Response><Say voice="Polly.Aditi">Emergency alert from Veloce! Rider ${safeWho} needs immediate assistance. An accident or emergency has been reported. Live GPS location has been sent to your phone via SMS. Please check your messages and assist now.</Say></Response>`;
     const params = new URLSearchParams({ To: to, From: from, Twiml: twiml });
-    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls.json`, {
+    const res = await outsideFetch('Twilio', `https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls.json`, {
       method: 'POST',
       headers: {
         Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'),
@@ -734,6 +810,9 @@ app.post('/api/ask', express.json({ limit: '16kb' }), async (req, res) => {
   if (!q || chars(q) > ASK_MAX_Q) return fail('bad_input');
   const lang = String(req.body?.lang || 'en').slice(0, 2).toLowerCase();
   const langName = ASK_LANGS[lang] || 'English';
+  const messages = Array.isArray(req.body?.messages) ? req.body.messages.slice(-10).filter((m) =>
+    m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
+  ).map((m) => ({ role: m.role, content: m.content.slice(0, 300) })) : [];
   const c = isPlainObject(req.body?.ctx) ? req.body.ctx : {};
   const coord = (v, max) => (v != null && v !== '' && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= max ? Number(v) : null);
   const ctx = {
@@ -752,7 +831,7 @@ app.post('/api/ask', express.json({ limit: '16kb' }), async (req, res) => {
   let status = 0;
   let data = null;
   try {
-    const r = await fetch(`${SARVAM_BASE}/v1/chat/completions`, {
+    const r = await outsideFetch('Sarvam', `${SARVAM_BASE}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey() },
       body: JSON.stringify({
@@ -762,7 +841,7 @@ app.post('/api/ask', express.json({ limit: '16kb' }), async (req, res) => {
         // sarvam-105b thinks by default and spends all 300 tokens on it (content comes back null).
         // null turns thinking off: the JSON answer comes straight back in ~0.5 s.
         reasoning_effort: null,
-        messages: [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: askUserMessage(q, langName, ctx) }],
+        messages: [{ role: 'system', content: ASK_SYSTEM }, ...messages, { role: 'user', content: askUserMessage(q, langName, ctx) }],
       }),
       signal: ctrl.signal,
     });
@@ -831,13 +910,14 @@ function sameRoute(destA, destB) {
   const wb = b.split(/\s+/).filter((w) => w.length >= 3);
   return wb.some((w) => wa.has(w));
 }
-function updatePresence(cid, lat, lng, dest) {
+function updatePresence(cid, lat, lng, dest, name) {
   const now = Date.now();
   for (const [k, v] of presence) {
     if (now - v.ts > PRESENCE_TTL_MS) presence.delete(k);
   }
   const safeId = cleanText(cid, 64);
-  if (safeId) presence.set(safeId, { lat, lng, dest, ts: now });
+  const firstName = cleanText(name, 40).split(' ')[0] || '';
+  if (safeId) presence.set(safeId, { lat, lng, dest, name: firstName, ts: now });
   let nearbyCount = 0;
   let onMyRoute = 0;
   for (const [k, v] of presence) {
@@ -845,7 +925,10 @@ function updatePresence(cid, lat, lng, dest) {
     if (lat != null && lng != null && v.lat != null && v.lng != null && distKm(lat, lng, v.lat, v.lng) <= 5) nearbyCount += 1;
     if (dest && sameRoute(dest, v.dest)) onMyRoute += 1;
   }
-  return { onlineNow: presence.size, nearbyCount, onMyRoute };
+  const onlineMembers = [...presence.values()]
+    .sort((a, b) => a.ts - b.ts)
+    .map((member) => ({ name: member.name }));
+  return { onlineNow: presence.size, onlineMembers, nearbyCount, onMyRoute };
 }
 
 // POST /api/translate { text, from?, to } -> { ok, text, cached? }
@@ -876,7 +959,7 @@ app.post('/api/translate', express.json({ limit: '8kb' }), async (req, res) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
     try {
-      const r = await fetch(`${SARVAM_BASE}/translate`, {
+      const r = await outsideFetch('Sarvam', `${SARVAM_BASE}/translate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey() },
         body: JSON.stringify({
@@ -901,7 +984,7 @@ app.post('/api/translate', express.json({ limit: '8kb' }), async (req, res) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
     try {
-      const r = await fetch(`${SARVAM_BASE}/v1/chat/completions`, {
+      const r = await outsideFetch('Sarvam', `${SARVAM_BASE}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey() },
         body: JSON.stringify({
@@ -936,7 +1019,8 @@ app.get('/api/community', async (req, res) => {
     const lng = roundCoord(req.query?.lng, 180);
     const dest = cleanText(req.query?.dest, 80);
     const cid = cleanText(req.query?.cid, 64) || `ip:${req.ip}`;
-    const live = updatePresence(cid, lat, lng, dest);
+    const name = cleanText(req.query?.name, 40);
+    const live = updatePresence(cid, lat, lng, dest, name);
     const now = nowIso();
     const posts = await state.db.listCommunityPosts(now, 40);
     const moods = await state.db.communityMoodCounts(now);
@@ -1023,6 +1107,290 @@ app.post('/api/community/:id/clear', async (req, res) => {
   } catch (err) {
     console.error(`Community clear failed: ${err?.message || err}`);
     return res.status(500).json({ ok: false, error: 'Could not clear alert' });
+  }
+});
+
+// ---------- Google Maps proxy routes (server-side GOOGLE_ROUTES_KEY only; never stored) ----------
+const GOOGLE_MAPS_TIMEOUT_MS = 8000;
+const NEARBY_GOOGLE_TYPES = {
+  hospital: { mode: 'nearby', includedTypes: ['hospital'] },
+  fuel: { mode: 'nearby', includedTypes: ['gas_station'] },
+  atm: { mode: 'nearby', includedTypes: ['atm'] },
+  police: { mode: 'nearby', includedTypes: ['police'] },
+  toilet: { mode: 'nearby', includedTypes: ['public_bathroom'] },
+  puncture: { mode: 'text', textQuery: 'tyre puncture shop bike repair' },
+};
+const ROUTE_FIELD_MASK = [
+  'routes.distanceMeters',
+  'routes.duration',
+  'routes.polyline.encodedPolyline',
+  'routes.legs.distanceMeters',
+  'routes.legs.duration',
+  'routes.legs.startLocation',
+  'routes.legs.endLocation',
+  'routes.legs.steps.distanceMeters',
+  'routes.legs.steps.staticDuration',
+  'routes.legs.steps.navigationInstruction',
+  'routes.legs.steps.startLocation',
+  'routes.legs.steps.endLocation',
+].join(',');
+const PLACES_FIELD_MASK = 'places.id,places.displayName,places.formattedAddress,places.location';
+
+function parseLatLng(p) {
+  if (!isPlainObject(p)) return null;
+  const lat = Number(p.lat ?? p.latitude);
+  const lng = Number(p.lng ?? p.lon ?? p.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+function parseGoogleSeconds(raw) {
+  const m = String(raw || '').match(/^([\d.]+)s$/);
+  return m ? Math.round(Number(m[1])) : 0;
+}
+
+function serverHaversine(a, b) {
+  const R = 6371000;
+  const r = (x) => (x * Math.PI) / 180;
+  const dLat = r(b.lat - a.lat);
+  const dLon = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+async function googlePost(service, url, body, fieldMask) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GOOGLE_MAPS_TIMEOUT_MS);
+  try {
+    const res = await outsideFetch(service, url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': googleRoutesKey(),
+        'X-Goog-FieldMask': fieldMask,
+      },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* non-JSON error */ }
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post('/api/maps/route', express.json({ limit: '16kb' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!googleRoutesKey()) return res.json({ ok: false, reason: 'no_key' });
+  if (!allow(`maps-route:${req.ip}`, 30, 60e3)) return res.status(429).json({ ok: false, reason: 'busy' });
+
+  const origin = parseLatLng(req.body?.origin);
+  if (!origin) return res.status(400).json({ ok: false, reason: 'bad_input' });
+
+  let destination = null;
+  if (typeof req.body?.destination === 'string') {
+    const addr = req.body.destination.trim();
+    if (!addr || addr.length > 200) return res.status(400).json({ ok: false, reason: 'bad_input' });
+    destination = { address: addr };
+  } else {
+    const destCoord = parseLatLng(req.body?.destination);
+    if (!destCoord) return res.status(400).json({ ok: false, reason: 'bad_input' });
+    destination = { location: { latLng: { latitude: destCoord.lat, longitude: destCoord.lng } } };
+  }
+
+  const rawInts = Array.isArray(req.body?.intermediates) ? req.body.intermediates.slice(0, 10) : [];
+  const intermediates = rawInts.map(parseLatLng).filter(Boolean).map((p) => ({
+    location: { latLng: { latitude: p.lat, longitude: p.lng } },
+  }));
+
+  const body = {
+    origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
+    destination,
+    travelMode: 'TWO_WHEELER',
+    routingPreference: 'TRAFFIC_AWARE',
+    languageCode: typeof req.body?.lang === 'string' ? req.body.lang.slice(0, 10) : 'en-IN',
+  };
+  if (intermediates.length) body.intermediates = intermediates;
+
+  try {
+    const out = await googlePost(
+      'GoogleRoutes',
+      'https://routes.googleapis.com/directions/v2:computeRoutes',
+      body,
+      ROUTE_FIELD_MASK,
+    );
+    if (!out.ok || !out.data?.routes?.length) {
+      return res.json({ ok: false, reason: out.data?.routes ? 'not_found' : 'error' });
+    }
+    const route = out.data.routes[0];
+    const legs = (route.legs || []).map((leg) => ({
+      distanceMeters: leg.distanceMeters || 0,
+      durationSeconds: parseGoogleSeconds(leg.duration),
+      startLocation: leg.startLocation?.latLng ? { lat: leg.startLocation.latLng.latitude, lng: leg.startLocation.latLng.longitude } : null,
+      endLocation: leg.endLocation?.latLng ? { lat: leg.endLocation.latLng.latitude, lng: leg.endLocation.latLng.longitude } : null,
+      steps: (leg.steps || []).map((s) => ({
+        distanceMeters: s.distanceMeters || 0,
+        durationSeconds: parseGoogleSeconds(s.staticDuration),
+        instruction: s.navigationInstruction?.instructions || '',
+        maneuver: s.navigationInstruction?.maneuver || '',
+        startLocation: s.startLocation?.latLng ? { lat: s.startLocation.latLng.latitude, lng: s.startLocation.latLng.longitude } : null,
+        endLocation: s.endLocation?.latLng ? { lat: s.endLocation.latLng.latitude, lng: s.endLocation.latLng.longitude } : null,
+      })),
+    }));
+    return res.json({
+      ok: true,
+      source: 'google',
+      distanceMeters: route.distanceMeters || 0,
+      durationSeconds: parseGoogleSeconds(route.duration),
+      encodedPolyline: route.polyline?.encodedPolyline || '',
+      legs,
+    });
+  } catch (err) {
+    console.error(`Google route failed: ${err?.message || err}`);
+    return res.json({ ok: false, reason: 'error' });
+  }
+});
+
+app.post('/api/maps/nearby', express.json({ limit: '8kb' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!googleRoutesKey()) return res.json({ ok: false, reason: 'no_key' });
+  if (!allow(`maps-nearby:${req.ip}`, 30, 60e3)) return res.status(429).json({ ok: false, reason: 'busy' });
+
+  const kind = String(req.body?.kind || '').trim().toLowerCase();
+  const cfg = NEARBY_GOOGLE_TYPES[kind];
+  const center = parseLatLng(req.body);
+  if (!cfg || !center) return res.status(400).json({ ok: false, reason: 'bad_input' });
+
+  const radius = Math.min(25000, Math.max(500, Number(req.body?.radiusMeters) || 5000));
+  const lang = typeof req.body?.lang === 'string' ? req.body.lang.slice(0, 10) : 'en-IN';
+
+  try {
+    let out;
+    if (cfg.mode === 'nearby') {
+      out = await googlePost(
+        'GooglePlaces',
+        'https://places.googleapis.com/v1/places:searchNearby',
+        {
+          includedTypes: cfg.includedTypes,
+          maxResultCount: 5,
+          languageCode: lang,
+          regionCode: 'IN',
+          rankPreference: 'DISTANCE',
+          locationRestriction: {
+            circle: {
+              center: { latitude: center.lat, longitude: center.lng },
+              radius,
+            },
+          },
+        },
+        PLACES_FIELD_MASK,
+      );
+    } else {
+      out = await googlePost(
+        'GooglePlaces',
+        'https://places.googleapis.com/v1/places:searchText',
+        {
+          textQuery: cfg.textQuery,
+          maxResultCount: 5,
+          languageCode: lang,
+          regionCode: 'IN',
+          rankPreference: 'DISTANCE',
+          locationBias: {
+            circle: {
+              center: { latitude: center.lat, longitude: center.lng },
+              radius,
+            },
+          },
+        },
+        PLACES_FIELD_MASK,
+      );
+    }
+
+    if (!out.ok) return res.json({ ok: false, reason: 'error' });
+    const places = (out.data?.places || [])
+      .map((p) => {
+        const loc = p.location;
+        if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return null;
+        return {
+          name: p.displayName?.text || kind,
+          address: p.formattedAddress || '',
+          lat: loc.latitude,
+          lon: loc.longitude,
+          dist: serverHaversine(center, { lat: loc.latitude, lng: loc.longitude }),
+          source: 'google',
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 5);
+
+    return res.json({ ok: true, source: 'google', places });
+  } catch (err) {
+    console.error(`Google nearby failed: ${err?.message || err}`);
+    return res.json({ ok: false, reason: 'error' });
+  }
+});
+
+app.post('/api/maps/geocode', express.json({ limit: '8kb' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!googleRoutesKey()) return res.json({ ok: false, reason: 'no_key' });
+  if (!allow(`maps-geocode:${req.ip}`, 30, 60e3)) return res.status(429).json({ ok: false, reason: 'busy' });
+
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  if (!query || query.length > 240) return res.status(400).json({ ok: false, reason: 'bad_input' });
+
+  const here = parseLatLng(req.body?.here);
+  const body = {
+    textQuery: query,
+    maxResultCount: 3,
+    regionCode: 'IN',
+    languageCode: typeof req.body?.lang === 'string' ? req.body.lang.slice(0, 10) : 'en-IN',
+  };
+  if (here) {
+    body.locationBias = {
+      circle: {
+        center: { latitude: here.lat, longitude: here.lng },
+        radius: 50000,
+      },
+    };
+  }
+
+  try {
+    const out = await googlePost(
+      'GooglePlaces',
+      'https://places.googleapis.com/v1/places:searchText',
+      body,
+      PLACES_FIELD_MASK,
+    );
+    if (!out.ok) return res.json({ ok: false, reason: 'error' });
+    const matches = (out.data?.places || [])
+      .map((p) => {
+        const loc = p.location;
+        if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return null;
+        return {
+          name: p.displayName?.text || '',
+          address: p.formattedAddress || '',
+          lat: loc.latitude,
+          lon: loc.longitude,
+          source: 'google',
+        };
+      })
+      .filter(Boolean);
+
+    if (!matches.length) return res.json({ ok: false, reason: 'not_found' });
+
+    // Flag as unclear if multiple results are spread far apart (> 3 km) so the UI asks the rider to check
+    const unclear = matches.length > 1 && serverHaversine(
+      { lat: matches[0].lat, lng: matches[0].lon },
+      { lat: matches[1].lat, lng: matches[1].lon },
+    ) > 3000;
+
+    return res.json({ ok: true, source: 'google', unclear, matches });
+  } catch (err) {
+    console.error(`Google geocode failed: ${err?.message || err}`);
+    return res.json({ ok: false, reason: 'error' });
   }
 });
 

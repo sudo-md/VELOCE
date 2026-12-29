@@ -6,6 +6,7 @@
 // Customer details stay on this phone only and are removed when the delivery is done.
 
 import { getPosition, haversine, nominatimSearch } from './nearby.js';
+import { createMapView, fetchGoogleGeocode, fetchGoogleRoute, hasGoogleMaps, hasGoogleRoutes, googleMapsDirUrl } from './map.js';
 
 // 15 from you, 16 from previous stop, 17 route, 18 you
 // [0 add screenshots, 1 reading {i}/{n}, 2 finding on map, 3 sorted + first, 4 next stop, 5 couldn't read,
@@ -35,7 +36,7 @@ const speakKm = (lang, m) => {
   if (m < 1000) return `${Math.max(50, Math.round(m / 50) * 50)} ${mt}`;
   return `${Math.round(m / 1000)} ${km}`; // no decimals: the speech cleaner drops the dot
 };
-const showKm = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+export const showKm = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
 
 // What the rider may say at a stop
 export const STOP_WORDS = {
@@ -138,7 +139,26 @@ const cityOf = (address, pin) => {
 };
 
 // ---------- finding an address on the map ----------
-async function locate(o, here) {
+async function locate(o, here, lang = 'en-IN') {
+  // 1) Google Places (via server proxy) when configured. Never guess if not found or unclear.
+  if (await hasGoogleRoutes()) {
+    const query = [o.address, o.pin].filter(Boolean).join(', ') || o.place;
+    if (query) {
+      const g = await fetchGoogleGeocode(query, here, lang);
+      if (g) {
+        if (!g.ok || g.notFound || g.unclear || !g.matches.length) {
+          return { unclear: true, source: 'google' };
+        }
+        const m = g.matches[0];
+        // Cross-check pincode when present so a mismatched city is never guessed silently
+        if (o.pin && m.address && !m.address.replace(/\s/g, '').includes(o.pin)) {
+          return { unclear: true, source: 'google' };
+        }
+        return { lat: +m.lat, lon: +m.lon, source: 'google', unclear: false };
+      }
+    }
+  }
+  // 2) Fallback: free OpenStreetMap Nominatim flow
   const near = (o.address.match(/near\s+([^,]+)/i) || [])[1];
   const city = cityOf(o.address, o.pin);
   const tries = [];
@@ -213,7 +233,7 @@ export function renderDeliveries(ctx, { speak = true, title } = {}) {
         info.append(top);
         if (d.phone) info.append(el('span', 'dl-phone', d.phone.replace(/(\d{5})(\d{5})/, '$1 $2')));
         info.append(el('span', 'dl-addr', d.address || d.place));
-        if (d.lat == null && d.address) info.append(el('span', 'dl-warn', dT(lang, 10)));
+        if (d.lat == null && d.address) info.append(el('span', 'dl-warn', d.unclear ? `${dT(lang, 10)} — check address` : dT(lang, 10)));
       } else info.append(el('span', 'hm-dt', d.place));
       li.append(info);
       const acts = el('div', d.phone ? 'hm-dacts three' : 'hm-dacts');
@@ -257,8 +277,54 @@ function routeView(ctx, list) {
   box.append(strip);
   const map = el('div', 'dl-map');
   box.append(map);
-  drawMap(map, list).catch(() => map.remove());
+  renderRouteMap(map, list, lang).catch(() => map.remove());
   return box;
+}
+
+async function renderRouteMap(box, list, lang) {
+  const pts = list.filter((d) => d.lat != null);
+  if (!pts.length || !box.isConnected) return;
+  const here = await quickPos(1500);
+
+  // Use shared Google Map when browser key is configured
+  if (await hasGoogleMaps()) {
+    const center = here || pts[0];
+    const mv = await createMapView(box, { center: { lat: center.lat, lng: center.lon }, zoom: 13 });
+    if (mv && box.isConnected) {
+      if (here) mv.setUserPosition({ lat: here.lat, lon: here.lon });
+      mv.setStops(pts, { numbered: true });
+      const fitPts = here ? [here, ...pts] : [...pts];
+
+      // Draw real TWO_WHEELER route from rider position through numbered stops
+      if (here && pts.length) {
+        const dest = pts[pts.length - 1];
+        const intermediates = pts.slice(0, -1).map((p) => ({ lat: p.lat, lng: p.lon }));
+        const gRoute = await fetchGoogleRoute({
+          origin: { lat: here.lat, lng: here.lon },
+          destination: { lat: dest.lat, lng: dest.lon },
+          intermediates,
+          lang,
+        });
+        if (gRoute?.encodedPolyline) {
+          mv.setPolyline(gRoute.encodedPolyline);
+        } else {
+          mv.setPolyline(fitPts);
+        }
+      } else if (pts.length > 1) {
+        mv.setPolyline(pts);
+      }
+      mv.fitToPoints(fitPts);
+      return;
+    }
+  }
+
+  // Fallback: Leaflet ONLY for non-Google results (never plot Google results on Leaflet)
+  const leafletStops = list.filter((d) => d.lat != null && d.source !== 'google');
+  if (!leafletStops.length) {
+    box.remove();
+    return;
+  }
+  await drawMap(box, leafletStops);
 }
 let leafletLoad = null;
 function loadLeaflet() {
@@ -294,9 +360,7 @@ async function drawMap(box, list) {
   map.fitBounds(L.latLngBounds(line).pad(0.2));
 }
 
-const routeLink = (d) => (d.lat != null
-  ? `https://www.google.com/maps/dir/?api=1&destination=${d.lat},${d.lon}&travelmode=two-wheeler`
-  : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(d.address || d.place)}&travelmode=two-wheeler`);
+export const routeLink = (d) => googleMapsDirUrl(d, 'two-wheeler');
 
 function status(ctx, text, title) {
   ctx.panel((p) => { p.append(el2(ctx, 'h3', 'hm-ph', title), el2(ctx, 'p', 'hm-pq dl-status', text)); });
@@ -304,7 +368,7 @@ function status(ctx, text, title) {
 const el2 = (ctx, t, c, x) => ctx.el(t, c, x);
 
 let reader = null;
-async function importScreens(ctx, files, title) {
+export async function importScreens(ctx, files, title) {
   const { lang } = ctx;
   const found = [];
   let failed = 0;
@@ -325,8 +389,10 @@ async function importScreens(ctx, files, title) {
   const here = await quickPos(6000);
   const stamp = Date.now().toString(36);
   const fresh = [];
+  let unclearCount = 0;
   for (let i = 0; i < found.length; i += 1) {
-    const loc = await locate(found[i], here);
+    const loc = await locate(found[i], here, lang);
+    if (loc?.unclear) unclearCount += 1;
     fresh.push({ id: `${stamp}${i}`, ts: new Date().toISOString(), ...found[i], place: found[i].place || found[i].pin, ...(loc || {}) });
   }
   // Keep earlier deliveries too; skip a screenshot added twice (same phone + pincode, or same address)
@@ -338,6 +404,7 @@ async function importScreens(ctx, files, title) {
   await ctx.set(sorted);
   renderDeliveries(ctx, { speak: false, title });
   if (failed) ctx.toast?.(`${dT(lang, 5)} (${failed})`);
+  if (unclearCount) ctx.toast?.(`${dT(lang, 10)} (${unclearCount})`);
   const first = sorted[0];
   if (first) {
     await ctx.talk(dT(lang, 3, { n: sorted.length, c: first.name || first.place, p: first.place, d: first.leg != null ? speakKm(lang, first.leg) : '' }), lang);

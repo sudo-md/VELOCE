@@ -1,18 +1,20 @@
 // Veloce app (new UI). Built screen by screen.
 // Backend modules from Claude Code: ./voice.js, ./parser.js, ./storage.js
 import { getSettings, saveSettings, addEntry, getToday, getRange } from './storage.js';
-import { setToken, getToken, syncNow, pushProfile, sendSos as serverSos, makeReceipt, logout } from './sync.js';
+import { getToken, syncNow, pushProfile, sendSos as serverSos, makeReceipt } from './sync.js';
 import { parseEntry, parseIntent } from './parser.js';
 import { nearbyIntent, answerNearby, nT, KINDS, kindName, getPosition, geocode } from './nearby.js';
 import { pastT, renderPast, PAST_WORDS } from './past.js';
 import { openRideMode, rideTitle, SOS_WORDS as SOS_ANY_LANG } from './ridemode.js';
 import { answerAsk, QUESTION, PLACE_CUE } from './ask.js';
-import { renderDeliveries, announceNext, stopHeard } from './deliveries.js';
+import { renderDeliveries, announceNext, stopHeard, showKm, routeLink, importScreens } from './deliveries.js';
 import { parseOrderSpeech, looksLikeOrder, checkOrder, sayCheck, showCheck, pT, DEFAULT_COSTS } from './profit.js';
 import { listen, speak, stopListening, stopSpeaking } from './voice.js';
+import { logVoiceTotal } from './debug.js';
 import { openIncomeStatsView } from './income.js';
 import { openChaiPoint, chaiPointLabel } from './chaipoint.js';
 import { startDemo, endDemo } from './demo.js';
+import { openChat, closeChat, sendChat, micChat, newChat } from './chat.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,22 +43,26 @@ async function hasSarvam() {
   try {
     const r = await fetch('./api/config', { cache: 'no-store' });
     sarvamOn = r.ok && (r.headers.get('content-type') || '').includes('json') && (await r.json()).sarvam === true;
-  } catch { sarvamOn = false; }
+  } catch { return false; } // no network just now: ask again next time
   return sarvamOn;
 }
+hasSarvam(); // ask early: it also wakes a sleeping server before the first reply
 let voiceList = [];
+let voiceSearch = null; // one search per visit: a phone with no voices must not wait again before every reply
 function voicesReady() {
   const synth = window.speechSynthesis;
   if (!synth) return Promise.resolve([]);
   const v = synth.getVoices();
   if (v.length) { voiceList = v; return Promise.resolve(v); }
+  if (voiceSearch) return voiceSearch;
   // Android Chrome loads voices slowly and sometimes never fires 'voiceschanged': poll for up to 2.5 s.
-  return new Promise((res) => {
+  voiceSearch = new Promise((res) => {
     let n = 0;
     const done = () => { clearInterval(poll); voiceList = synth.getVoices(); res(voiceList); };
     const poll = setInterval(() => { if (synth.getVoices().length || ++n >= 10) done(); }, 250);
     synth.addEventListener('voiceschanged', done, { once: true });
   });
+  return voiceSearch;
 }
 // Speak only clean text, always in the asked language:
 // 1) Sarvam (if the server has a key)  2) this device's voice for that language
@@ -130,7 +136,9 @@ function onlineSay(text, lang) {
 // Android-safe device voice: never cancel-and-speak in the same instant (Android Chrome silently drops it),
 // and report false if speech didn't actually start, so talk() can switch to the online voice.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function deviceSpeak(text, lang) {
+const deviceFails = new Map(); // language -> times in a row its voice did not start. After 2, stop waiting for it.
+async function deviceSpeak(text, lang, request = null) {
+  if ((deviceFails.get(lang) || 0) >= 2) return false;
   const synth = window.speechSynthesis;
   if (!synth || !window.SpeechSynthesisUtterance) return false;
   const voices = await voicesReady();
@@ -138,17 +146,17 @@ async function deviceSpeak(text, lang) {
   const want = lang.toLowerCase();
   const voice = voices.find((v) => norm(v) === want) || voices.find((v) => norm(v).startsWith(want.slice(0, 2)));
   if (!voice) return false;
-  if (synth.speaking || synth.pending) { try { synth.cancel(); } catch { /* ignore */ } await sleep(200); }
+  if (synth.speaking || synth.pending) { try { synth.cancel(); } catch { /* ignore */ } await sleep(120); }
   return new Promise((res) => {
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice; u.lang = voice.lang; u.rate = 0.95; u.volume = 1;
     let started = false; let finished = false;
     const fin = (ok) => { if (finished) return; finished = true; clearTimeout(watch); clearTimeout(cap); res(ok); };
-    u.onstart = () => { started = true; };
+    u.onstart = () => { started = true; deviceFails.delete(lang); if (request == null || request === talkSeq) logVoiceTotal(); };
     u.onend = () => fin(true);
     u.onerror = (e) => { voiceInfo.lastError = `device voice: ${e?.error || 'error'}`; fin(started || e?.error === 'interrupted' || e?.error === 'canceled'); };
     // Didn't start within 1.5 s -> treat as dropped
-    const watch = setTimeout(() => { if (!started && !synth.speaking) { try { synth.cancel(); } catch { /* ignore */ } voiceInfo.lastError = 'device voice did not start'; fin(false); } }, 1500);
+    const watch = setTimeout(() => { if (!started && !synth.speaking) { try { synth.cancel(); } catch { /* ignore */ } voiceInfo.lastError = 'device voice did not start'; deviceFails.set(lang, (deviceFails.get(lang) || 0) + 1); fin(false); } }, 1500);
     const cap = setTimeout(() => fin(true), Math.max(4000, text.length * 120) + 3000);
     try { synth.speak(u); synth.resume?.(); } catch { fin(false); }
   });
@@ -176,6 +184,7 @@ function interruptSpeech() {
   try { stopSpeaking(); } catch {}
   speakingNow = 0;
   speakingEvent();
+  window.dispatchEvent(new Event('veloce-interrupt'));
 }
 // Half-duplex: every mic stops while Veloce speaks (a phone mic hears its own speaker and cuts the answer off).
 // To interrupt, the rider taps the orb.
@@ -185,11 +194,15 @@ const speakingEvent = () => window.dispatchEvent(new CustomEvent('veloce-speakin
 async function talk(text, lang) {
   const clean = speakable(text);
   if (!clean) return;
+  if (!window.__veloceRadioSpeaking) window.dispatchEvent(new Event('veloce-app-voice'));
   const mine = ++talkSeq;
   speakingNow += 1; speakingEvent(); micOffForSpeech();
   try {
     // Phone voice first (free); Sarvam voice only when this phone has no voice for the language (saves credits)
-    if (await deviceSpeak(clean, lang)) { voiceInfo.engine = 'phone voice'; return; }
+    if (await deviceSpeak(clean, lang, mine)) {
+      if (mine !== talkSeq) return;
+      voiceInfo.engine = 'phone voice'; return;
+    }
     if (mine !== talkSeq) return; // something newer is on screen: don't speak this late
     if (await hasSarvam()) {
       if (mine !== talkSeq) return;
@@ -201,10 +214,8 @@ async function talk(text, lang) {
 
 function show(id) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
-  const nav = id === 'home' || id === 'past'; // the toolbar belongs to these two
-  $('toolbar').hidden = !nav;
-  $('app').classList.toggle('has-nav', nav);
-  document.querySelectorAll('#toolbar [data-opt]').forEach((b) => b.classList.toggle('on', b.dataset.opt === id));
+  $('toolbar').hidden = true;
+  $('app').classList.remove('has-nav');
 }
 
 function toast(msg, ms = 2600) {
@@ -216,11 +227,39 @@ function toast(msg, ms = 2600) {
   setTimeout(() => t.remove(), ms);
 }
 
-// ---------- STEP 1 -> 2: logo lifts, panel slides up (log in, or "Try demo" to skip the OTP) ----------
+const featureCards = [...document.querySelectorAll('.feature-slip')];
+let featureIndex = 0;
+let featureTimer = null;
+function showFeature(index) {
+  featureIndex = index % featureCards.length;
+  featureCards.forEach((card, i) => {
+    const active = i === featureIndex;
+    card.classList.toggle('is-active', active);
+    card.setAttribute('aria-hidden', String(!active));
+  });
+  $('feature-count').textContent = `${String(featureIndex + 1).padStart(2, '0')} / ${String(featureCards.length).padStart(2, '0')}`;
+  const progress = $('feature-progress');
+  progress.classList.remove('running');
+  void progress.offsetWidth;
+  progress.classList.add('running');
+}
+function startFeatureShowcase() {
+  if (featureTimer) return;
+  showFeature(0);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  featureTimer = setInterval(() => showFeature((featureIndex + 1) % featureCards.length), 3800);
+}
+
+// ---------- STEP 1 -> 2: logo lifts, panel slides up with the start options ----------
 $('start').addEventListener('click', () => {
   $('opening').classList.add('stage2');
   $('panel').setAttribute('aria-hidden', 'false');
-  startCarousel();
+  startFeatureShowcase();
+});
+
+$('start-new-user').addEventListener('click', () => {
+  clearInterval(featureTimer);
+  startProfile();
 });
 
 $('try-demo').addEventListener('click', async () => {
@@ -230,8 +269,8 @@ $('try-demo').addEventListener('click', async () => {
   try {
     // Use the visitor's area for the sample deliveries if location comes quickly
     const here = await Promise.race([getPosition().catch(() => null), new Promise((r) => { setTimeout(() => r(null), 2500); })]);
-    if (!(await startDemo({ here }))) { toast('This phone already has a rider. Please log in.'); return; }
-    clearInterval(slideTimer);
+    if (!(await startDemo({ here }))) { toast('This device already has rider data. The demo cannot replace it.'); return; }
+    clearInterval(featureTimer);
     goNext();
   } catch { toast('Could not start the demo. Please try again.'); } finally { b.disabled = false; }
 });
@@ -240,204 +279,7 @@ $('demo-exit').addEventListener('click', async () => {
   window.location.reload();
 });
 
-// ---------- Carousel ----------
-const carousel = $('carousel');
-const dots = [...document.querySelectorAll('#dots .dot')];
-let slideTimer = null;
-let current = 0;
-
-function goTo(i, smooth = true) {
-  current = (i + dots.length) % dots.length;
-  carousel.scrollTo({ left: current * carousel.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
-  dots.forEach((d, k) => d.classList.toggle('on', k === current));
-}
-function startCarousel() {
-  clearInterval(slideTimer);
-  slideTimer = setInterval(() => goTo(current + 1), 3500);
-}
-dots.forEach((d, k) => d.addEventListener('click', () => { goTo(k); startCarousel(); }));
-let scrollT;
-carousel.addEventListener('scroll', () => {
-  clearTimeout(scrollT);
-  scrollT = setTimeout(() => {
-    const i = Math.round(carousel.scrollLeft / carousel.clientWidth);
-    if (i !== current) { current = i; dots.forEach((d, k) => d.classList.toggle('on', k === i)); }
-  }, 80);
-});
-carousel.addEventListener('pointerdown', () => clearInterval(slideTimer)); // user is swiping
-
-// ---------- OTP login ----------
-// Backend contract (server.js, built by Claude Code):
-//   POST ./api/otp/send   {phone}        -> {ok:true} or {ok:true, demo:true, code:'123456'} when no SMS key
-//   POST ./api/otp/verify {phone, code}  -> {ok:true} | {ok:false, error}
-// If there is no server (e.g. GitHub Pages), the app falls back to an on-device demo code.
-const otp = { phone: '', localCode: null, resendTimer: null, server: null };
-
-async function api(path, body) {
-  try {
-    const res = await fetch(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
-    const type = res.headers.get('content-type') || '';
-    if (!type.includes('application/json')) return null; // no backend route
-    return { status: res.status, data: await res.json() };
-  } catch {
-    return null; // offline or no server
-  }
-}
-
-$('phone').addEventListener('input', (e) => {
-  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
-  $('phone-err').textContent = '';
-});
-
-$('phone-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const phone = $('phone').value;
-  if (!/^[6-9]\d{9}$/.test(phone)) {
-    $('phone-err').textContent = 'Enter a valid 10-digit mobile number';
-    return;
-  }
-  $('send-otp').disabled = true;
-  $('send-otp').textContent = 'Sending…';
-  await sendOtp(phone);
-  $('send-otp').disabled = false;
-  $('send-otp').textContent = 'Send OTP';
-});
-
-async function sendOtp(phone) {
-  otp.phone = phone;
-  otp.localCode = null;
-  const r = await api('./api/otp/send', { phone: '+91' + phone });
-  let demoCode = null;
-  if (!r) {
-    otp.localCode = String(Math.floor(100000 + Math.random() * 900000));
-    demoCode = otp.localCode;
-  } else if (!r.data.ok) {
-    $('phone-err').textContent = r.data.error || 'Could not send OTP. Try again.';
-    return;
-  } else if (r.data.demo) {
-    demoCode = r.data.code;
-  }
-  $('otp-to').textContent = `+91 ${phone.slice(0, 5)} ${phone.slice(5)}`;
-  $('otp-demo').hidden = !demoCode;
-  if (demoCode) $('otp-demo').textContent = `Demo mode (SMS key not set). Your code is ${demoCode}`;
-  $('phone-form').hidden = true;
-  $('otp-form').hidden = false;
-  $('otp-err').textContent = '';
-  clearBoxes();
-  boxes[0].focus();
-  startResendTimer();
-}
-
-const boxes = [...document.querySelectorAll('#otp-boxes input')];
-function clearBoxes() { boxes.forEach((b) => (b.value = '')); }
-function code() { return boxes.map((b) => b.value).join(''); }
-
-boxes.forEach((b, i) => {
-  b.addEventListener('input', () => {
-    const digits = b.value.replace(/\D/g, '');
-    if (digits.length > 1) { // pasted or autofilled the whole code
-      digits.slice(0, 6).split('').forEach((d, k) => { if (boxes[k]) boxes[k].value = d; });
-      boxes[Math.min(digits.length, 6) - 1].focus();
-    } else {
-      b.value = digits;
-      if (digits && boxes[i + 1]) boxes[i + 1].focus();
-    }
-    $('otp-err').textContent = '';
-    if (code().length === 6) $('otp-form').requestSubmit();
-  });
-  b.addEventListener('keydown', (e) => {
-    if (e.key === 'Backspace' && !b.value && boxes[i - 1]) boxes[i - 1].focus();
-  });
-});
-
-$('otp-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const c = code();
-  if (c.length !== 6) { $('otp-err').textContent = 'Enter all 6 digits'; return; }
-  $('verify-otp').disabled = true;
-  $('verify-otp').textContent = 'Verifying…';
-  let ok = false;
-  let err = 'Wrong code. Please try again.';
-  if (otp.localCode) {
-    ok = c === otp.localCode;
-  } else {
-    const r = await api('./api/otp/verify', { phone: '+91' + otp.phone, code: c });
-    if (r) { ok = !!r.data.ok; if (r.data.error) err = r.data.error; if (ok) otp.server = r.data; }
-    else err = 'No connection. Try again.';
-  }
-  $('verify-otp').disabled = false;
-  $('verify-otp').textContent = 'Verify';
-  if (!ok) {
-    $('otp-err').textContent = err;
-    $('otp-boxes').classList.remove('shake'); void $('otp-boxes').offsetWidth; $('otp-boxes').classList.add('shake');
-    clearBoxes(); boxes[0].focus();
-    return;
-  }
-  clearInterval(otp.resendTimer);
-  clearInterval(slideTimer);
-  try {
-    await endDemo(); // demo data must never reach a real account
-    const prev = await getSettings();
-    const phone = '+91' + otp.phone;
-    const switched = Boolean(prev.phone && prev.phone !== phone);
-    // A different number on this phone = a different rider: send the previous rider's entries to
-    // their own account, then wipe this phone so nothing mixes into the new account.
-    if (switched) await logout({ keepData: false });
-    const fresh = switched
-      ? { name: '', age: '', lang: '', contacts: [], vehicleNo: '', insurance: {}, contactName: '', contactPhone: '' } : {};
-    await saveSettings({ ...fresh, phone, verified: true, loginAt: new Date().toISOString() });
-    const srv = otp.server;
-    if (srv?.token) {
-      // Returning rider on a new phone: bring back their saved profile from the server
-      const p = srv.profile || {};
-      const back = {};
-      if (p.name) back.name = p.name;
-      if (p.age != null) back.age = p.age;
-      if (p.lang) back.lang = p.lang;
-      if (p.vehicleNo) back.vehicleNo = p.vehicleNo;
-      if (p.insurance && Object.keys(p.insurance).length) back.insurance = p.insurance;
-      if (Array.isArray(p.contacts) && p.contacts.length) {
-        back.contacts = p.contacts; back.contactName = p.contacts[0].name; back.contactPhone = p.contacts[0].phone;
-      }
-      if (Object.keys(back).length) await saveSettings(back);
-      setToken(srv.token); // starts syncing: pulls this rider's entries from the server
-      syncNow().then((r) => { if (r?.pulled && $('home').classList.contains('active')) { refreshToday(); refreshWeek(); } });
-    }
-    otp.server = null;
-  } catch { /* storage unavailable */ }
-  toast('Logged in ✓');
-  goNext();
-});
-
-function startResendTimer() {
-  let s = 30;
-  const btn = $('resend');
-  btn.disabled = true;
-  btn.textContent = `Resend in ${s}s`;
-  clearInterval(otp.resendTimer);
-  otp.resendTimer = setInterval(() => {
-    s -= 1;
-    if (s <= 0) { clearInterval(otp.resendTimer); btn.disabled = false; btn.textContent = 'Resend OTP'; }
-    else btn.textContent = `Resend in ${s}s`;
-  }, 1000);
-}
-$('resend').addEventListener('click', () => sendOtp(otp.phone));
-$('change-num').addEventListener('click', () => {
-  clearInterval(otp.resendTimer);
-  $('otp-form').hidden = true;
-  $('phone-form').hidden = false;
-  $('phone').focus();
-});
-
-// ---------- Voice input for phone number and OTP ----------
-// Turns speech like "98765 43210", "nine eight seven…", "double five", "नौ आठ सात" into digits.
-const DIGIT_WORDS = {
-  zero: 0, oh: 0, o: 0, one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
-  शून्य: 0, ज़ीरो: 0, जीरो: 0, एक: 1, दो: 2, तीन: 3, चार: 4, पांच: 5, पाँच: 5, छह: 6, छः: 6, छे: 6, सात: 7, आठ: 8, नौ: 9,
-  shunya: 0, ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, che: 6, saat: 7, aath: 8, nau: 9,
-};
+// Convert numerals from supported Indian scripts for age and voice-entry parsing.
 const NATIVE_ZERO = [0x966, 0x9E6, 0xA66, 0xAE6, 0xBE6, 0xC66, 0xCE6, 0xD66]; // Deva, Beng, Guru, Gujr, Taml, Telu, Knda, Mlym
 function toAsciiDigits(t) {
   return String(t).replace(/[०-९০-৯੦-੯૦-૯௦-௯౦-౯೦-೯൦-൯]/g, (ch) => {
@@ -446,53 +288,7 @@ function toAsciiDigits(t) {
     return String(c - z);
   });
 }
-function spokenDigits(text) {
-  const words = toAsciiDigits(text).toLowerCase().replace(/[,.\-]/g, ' ').split(/\s+/).filter(Boolean);
-  let out = '';
-  let repeat = 1;
-  for (const w of words) {
-    if (w === 'double' || w === 'डबल') { repeat = 2; continue; }
-    if (w === 'triple' || w === 'ट्रिपल') { repeat = 3; continue; }
-    let d = '';
-    if (/^\d+$/.test(w)) d = w;
-    else if (w in DIGIT_WORDS) d = String(DIGIT_WORDS[w]);
-    if (d) { out += d.length === 1 ? d.repeat(repeat) : d; repeat = 1; }
-  }
-  return out;
-}
-
-async function voiceDigits(button, want) {
-  if (button.classList.contains('listening')) return '';
-  button.classList.add('listening');
-  try {
-    const heard = await listen({ lang: 'hi-IN' }); // understands Indian English and Hindi digits
-    return spokenDigits(heard).slice(0, want);
-  } catch (err) {
-    if (err?.code !== 'aborted') toast(err?.message || 'Could not hear you. Please type.');
-    return '';
-  } finally {
-    button.classList.remove('listening');
-  }
-}
-
-$('phone-mic')?.addEventListener('click', async () => {
-  const num = await voiceDigits($('phone-mic'), 12);
-  if (!num) return;
-  const ten = num.length > 10 ? num.slice(-10) : num; // drop a spoken 91 / 0 prefix
-  $('phone').value = ten;
-  $('phone-err').textContent = ten.length === 10 ? '' : `Heard ${ten.length} digits. Please say all 10.`;
-  if (/^[6-9]\d{9}$/.test(ten)) $('phone-form').requestSubmit();
-});
-
-$('otp-mic')?.addEventListener('click', async () => {
-  const c = await voiceDigits($('otp-mic'), 6);
-  if (!c) return;
-  boxes.forEach((b, i) => (b.value = c[i] || ''));
-  if (c.length === 6) $('otp-form').requestSubmit();
-  else $('otp-err').textContent = 'Please say all 6 digits';
-});
-
-// After login: next screen (built in the next step)
+// After demo: continue to the existing profile or home screen.
 async function goNext() {
   hm.greeted = false; // greet on every fresh login
   let settings = {};
@@ -622,6 +418,7 @@ const listenLang = () => (STEPS[pf.step] === 'lang' ? 'hi-IN' : pf.lang);
 
 async function listenForAnswer() {
   if (pf.busy) return;
+  interruptSpeech();
   pf.busy = true;
   const orb = $('pf-mic');
   orb?.classList.add('listening');
@@ -733,7 +530,8 @@ async function next() {
     const a = extractAge($('pf-input').value);
     if (!a) { $('pf-err').textContent = qText('age')[1] + ' (15–80)'; return; }
     pf.age = String(a);
-    return finishProfile();
+    await finishProfile();
+    return;
   }
   pf.step += 1;
   renderStep(true);
@@ -741,7 +539,7 @@ async function next() {
 
 $('pf-next').addEventListener('click', () => next());
 $('pf-back').addEventListener('click', () => { interruptSpeech(); if (pf.step > 0) { pf.step -= 1; renderStep(true); } });
-$('pf-input').addEventListener('input', () => { interruptSpeech(); });
+$('pf-input').addEventListener('input', () => { stopListening(); interruptSpeech(); });
 $('pf-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } });
 
 async function finishProfile() {
@@ -763,7 +561,7 @@ async function finishProfile() {
 }
 $('done-edit').addEventListener('click', () => { interruptSpeech(); pf.step = 0; show('profile'); renderStep(true); });
 
-// ---------- STEP 4: safety & vehicle (2 emergency contacts, vehicle number, insurance) ----------
+// ---------- STEP 4: safety & vehicle (one emergency contact, vehicle number, insurance) ----------
 // Keys: title, sub, tip, ec, c1, c2, opt, name, phone, veh, company, ins, policy, expiry, save, back, needC1, badPhone, badVeh, saved
 const SF_KEYS = ['title', 'sub', 'tip', 'ec', 'c1', 'c2', 'opt', 'name', 'phone', 'veh', 'company', 'ins', 'policy', 'expiry', 'save', 'back', 'needC1', 'badPhone', 'badVeh', 'saved'];
 const SF = {
@@ -788,8 +586,6 @@ async function startSafety() {
   const c = s.contacts || [];
   $('c1-name').value = c[0]?.name || '';
   $('c1-phone').value = (c[0]?.phone || '').replace(/^\+91/, '');
-  $('c2-name').value = c[1]?.name || '';
-  $('c2-phone').value = (c[1]?.phone || '').replace(/^\+91/, '');
   $('veh').value = s.vehicleNo || '';
   $('veh').placeholder = (sf('badVeh').match(/[A-Z]{2} \d{2} [A-Z]{2} \d{4}/) || ['KA 01 AB 1234'])[0];
   $('ins-co').value = s.insurance?.company || '';
@@ -884,9 +680,9 @@ document.querySelectorAll('.fmic').forEach((btn) => btn.addEventListener('click'
   }
 }));
 
-['c1-phone', 'c2-phone'].forEach((id) => $(id).addEventListener('input', (e) => {
+$('c1-phone').addEventListener('input', (e) => {
   e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
-}));
+});
 $('veh').addEventListener('blur', () => { const f = formatVehicle($('veh').value); if (f) $('veh').value = f; });
 
 async function saveSafety() {
@@ -896,17 +692,14 @@ async function saveSafety() {
   const okPhone = (p) => /^[6-9]\d{9}$/.test(p);
 
   const c1 = { name: cleanName($('c1-name').value), phone: $('c1-phone').value };
-  const c2 = { name: cleanName($('c2-name').value), phone: $('c2-phone').value };
   if (!c1.name) return bad('c1-name', sf('needC1'));
   if (!okPhone(c1.phone)) return bad('c1-phone', sf('badPhone'));
-  if ((c2.name || c2.phone) && !okPhone(c2.phone)) return bad('c2-phone', sf('badPhone'));
   const vehRaw = $('veh').value.trim();
   const veh = vehRaw ? formatVehicle(vehRaw) : '';
   if (vehRaw && !veh) return bad('veh', sf('badVeh'));
   err.textContent = '';
 
   const contacts = [{ name: c1.name, phone: '+91' + c1.phone }];
-  if (c2.phone) contacts.push({ name: c2.name || 'Contact 2', phone: '+91' + c2.phone });
   const hasInsOpen = $('ins-fields') && !$('ins-fields').hidden;
   const insurance = hasInsOpen ? {
     company: $('ins-co').value.trim(),
@@ -934,7 +727,7 @@ const tileTxt = (i) => (TILE_TXT[pf.lang] || TILE_TXT['en-IN'])[i];
 function updateTiles() {
   if (!document.getElementById('t-contacts')) return; // summary tiles removed
   const okPhone = (p) => /^[6-9]\d{9}$/.test(p);
-  const n = [okPhone($('c1-phone').value), okPhone($('c2-phone').value)].filter(Boolean).length;
+  const n = okPhone($('c1-phone').value) ? 1 : 0;
   $('t-contacts').textContent = n;
   const cf = $('t-contacts-foot');
   cf.textContent = n ? `${n} ${tileTxt(0)}` : sf('needC1');
@@ -949,9 +742,9 @@ function updateTiles() {
     f.classList.toggle('ok', d > new Date());
   } else { f.textContent = veh ? tileTxt(3) : tileTxt(1); f.classList.remove('ok'); }
 }
-['c1-phone', 'c2-phone', 'veh', 'ins-exp'].forEach((id) => {
-  $(id).addEventListener('input', updateTiles);
-  $(id).addEventListener('change', updateTiles);
+['c1-phone', 'veh', 'ins-exp'].forEach((id) => {
+  $(id)?.addEventListener('input', updateTiles);
+  $(id)?.addEventListener('change', updateTiles);
 });
 document.querySelectorAll('#safety .fmic').forEach((b) => b.addEventListener('click', () => setTimeout(updateTiles, 50)));
 // Clear the error as soon as the rider fixes a field
@@ -995,7 +788,6 @@ function validateContacts() {
   const okPhone = (p) => /^[6-9]\d{9}$/.test(p);
   if (!cleanName($('c1-name').value)) return bad('c1-name', sf('needC1'));
   if (!okPhone($('c1-phone').value)) return bad('c1-phone', sf('badPhone'));
-  if (($('c2-name').value.trim() || $('c2-phone').value) && !okPhone($('c2-phone').value)) return bad('c2-phone', sf('badPhone'));
   err.textContent = '';
   return true;
 }
@@ -1608,6 +1400,7 @@ async function refreshToday() {
   hm.today = t;
   $('hd-money').textContent = inr(t.earnings);
   $('hd-trips').textContent = pastT(pf.lang, 19, { n: t.trips });
+  updateHomeFinance(t);
   const net = $('hm-net');
   net.textContent = Math.round(Math.abs(t.net)).toLocaleString('en-IN');
   net.classList.toggle('neg', t.net < 0);
@@ -1615,6 +1408,21 @@ async function refreshToday() {
   $('hm-earn').textContent = inr(t.earnings);
   $('hm-spend').textContent = inr(t.expenses);
   $('hm-trips').textContent = t.trips;
+  if ($('vd-earnings')) $('vd-earnings').textContent = inr(t.earnings);
+  if ($('vd-trips')) $('vd-trips').textContent = t.trips;
+  const pending = getDeliveries();
+  if ($('vd-pending')) $('vd-pending').textContent = pending.length;
+  if ($('vd-current')) {
+    const current = pending.find((d) => d.status === 'current') || pending[0];
+    $('vd-current').textContent = current ? (current.place || current.address || current.name || 'Active delivery') : 'None';
+  }
+  if ($('vd-location')?.textContent === 'Getting location…') {
+    navigator.geolocation?.getCurrentPosition(
+      () => { if ($('vd-location')) $('vd-location').textContent = 'Location available'; },
+      () => { if ($('vd-location')) $('vd-location').textContent = 'GPS off'; },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }
   const list = $('hm-list');
   list.innerHTML = '';
   const last = t.entries.slice(-5).reverse();
@@ -1986,7 +1794,7 @@ async function triggerEmergencyCall(cfg, lang) {
   const T = (i, v = {}) => String((SOS2[lang] || SOS2['en-IN'])[i]).replace(/\{(\w)\}/g, (_, k) => v[k] ?? '');
 
   const s = await getSettings().catch(() => ({}));
-  const contacts = (s.contacts || []).filter((c) => c && c.phone);
+  const contacts = (s.contacts || []).filter((c) => c && c.phone).slice(0, 1);
   if (!contacts.length && s.contactPhone) contacts.push({ name: s.contactName || '', phone: s.contactPhone });
   const first = contacts[0] || null;
   const riderName = s.name || 'a Veloce rider';
@@ -2019,7 +1827,7 @@ async function triggerEmergencyCall(cfg, lang) {
   $('call-status').textContent = c ? T(2) : T(3);
   const msg = `SOS from ${riderName}. I need help.${where ? ` My location: ${where}` : ''}${s.vehicleNo ? ` Vehicle: ${s.vehicleNo}` : ''}`;
   if (first) {
-    sms.href = `sms:${contacts.map((x) => x.phone).join(',')}?&body=${encodeURIComponent(msg)}`;
+    sms.href = `sms:${first.phone}?&body=${encodeURIComponent(msg)}`;
     wa.href = `https://wa.me/${first.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
   }
   const mapEl = $('call-sms-map');
@@ -2392,15 +2200,148 @@ const OPT_WORDS = {
   settings: /setting|settings|profile|dark mode|light mode|theme|सेट|सेटिंग|सेटिंग्स|प्रोफाइल|സെറ്റി|സെറ്റിംഗ്|അമൈപ്പുകൾ|సెట్టి/i,
 };
 
-// Number of pending deliveries, on the Deliveries button
-function showLeft() { const n = getDeliveries().length; $('hd-left').hidden = !n; $('hd-left').textContent = n; }
+// Number of pending deliveries, shown inside the Delivery dashboard card
+function showLeft() {
+  const n = getDeliveries().length;
+  const badge = $('hd-left');
+  if (badge) { badge.hidden = false; badge.textContent = String(n); }
+}
 function renderMenu() {
   document.querySelectorAll('#hm-opts [data-w]').forEach((el) => { el.textContent = wT(+el.dataset.w); });
   document.querySelectorAll('#hm-opts [data-p], #toolbar [data-p]').forEach((el) => { el.textContent = pastT(pf.lang, +el.dataset.p); });
-  document.querySelector('#hm-opts [data-cp]').textContent = chaiPointLabel(pf.lang);
+  document.querySelectorAll('#home [data-p-title]').forEach((el) => { el.textContent = pastT(pf.lang, +el.dataset.pTitle); });
+  const cpEl = document.querySelector('#hm-opts [data-cp]');
+  if (cpEl) cpEl.textContent = chaiPointLabel(pf.lang);
+  const rideSub = $('hd-ride-sub');
+  if (rideSub) rideSub.textContent = hm.s.ride?.to || 'Navigate';
   showLeft();
   $('hm-q').textContent = wT(0);
-  if (hm.s.ride?.to) showRide(hm.s.ride.to, false); // a ride still in progress (e.g. back from Maps)
+  renderHomeTripNav();
+}
+
+// ---------- Home Trip Navigator + Today's Income & Check Profit ----------
+function updateHomeFinance(t = hm.today || { earnings: 0, expenses: 0, net: 0, trips: 0 }) {
+  const amt = $('htn-inc-amt');
+  const sub = $('htn-inc-sub');
+  if (amt) amt.textContent = inr(t.earnings || 0);
+  if (sub) {
+    const nTrips = t.trips || 0;
+    const netText = t.net < 0 ? `−${inr(Math.abs(t.net))}` : inr(t.net || 0);
+    sub.textContent = `Net ${netText} · Spent ${inr(t.expenses || 0)} · ${nTrips} ${nTrips === 1 ? 'trip' : 'trips'}`;
+  }
+}
+function buildRouteTimeline(pct = 42) {
+  const wrap = el('div', 'htn-progress');
+  const track = el('div', 'htn-track');
+  const fill = el('div', 'htn-track-fill');
+  fill.style.width = `${pct}%`;
+  const d1 = el('span', 'htn-dot d1 on');
+  const d2 = el('span', `htn-dot d2 ${pct >= 42 ? 'on' : ''}`);
+  const d3 = el('span', `htn-dot d3 ${pct >= 72 ? 'on' : ''}`);
+  const d4 = el('span', `htn-dot d4 ${pct >= 100 ? 'on' : ''}`);
+  track.append(fill, d1, d2, d3, d4);
+  wrap.append(track);
+  return wrap;
+}
+function renderHomeTripNav() {
+  updateHomeFinance();
+  const activeBox = $('htn-active');
+  if (!activeBox) return;
+
+  const list = getDeliveries();
+  const ride = hm.s?.ride?.to ? hm.s.ride : null;
+  const activeIdx = ride?.deliveryId ? Math.max(0, list.findIndex((d) => d.id === ride.deliveryId)) : 0;
+  const stop = list[activeIdx] || null;
+  const prevStop = activeIdx > 0 ? list[activeIdx - 1] : null;
+
+  activeBox.innerHTML = '';
+  if (stop) {
+    const head = el('div', 'htn-act-head');
+    const hLeft = el('div', '');
+    hLeft.append(
+      el('h3', 'htn-act-title', 'Active Trip'),
+      el('span', 'htn-act-id', `Stop ${activeIdx + 1} of ${list.length} · ${ride?.deliveryId === stop.id ? 'In Transit' : 'Ready'}`),
+    );
+    const goBtn = btn('htn-status-btn', ride?.deliveryId === stop.id ? 'In Transit' : 'Navigate', () => startDeliveryRide(stop));
+    head.append(hLeft, goBtn);
+
+    const custRow = el('div', 'htn-cust-row');
+    const custTxt = el('div', '');
+    custTxt.style.minWidth = '0';
+    custTxt.append(
+      el('span', 'htn-cust-lbl', stop.name ? 'Customer' : 'Delivery Stop'),
+      el('b', 'htn-cust-name', stop.name || stop.place || stop.address || 'Delivery'),
+    );
+    const call = el('a', `htn-call-btn ${stop.phone ? '' : 'off'}`, '📞');
+    call.setAttribute('aria-label', stop.phone ? `Call ${stop.name || stop.phone}` : 'No phone number');
+    if (stop.phone) call.href = `tel:${stop.phone}`;
+    custRow.append(custTxt, call);
+
+    const timeline = buildRouteTimeline(ride?.deliveryId === stop.id ? 60 : 42);
+
+    const routeRow = el('div', 'htn-route-row');
+    const pick = el('div', 'htn-loc');
+    pick.append(el('small', '', 'Pickup'), el('b', '', prevStop ? (prevStop.place || prevStop.name) : 'Your Location'));
+    const dist = el('span', 'htn-dist-pill', stop.leg != null ? showKm(stop.leg) : 'Route');
+    const drop = el('div', 'htn-loc right');
+    drop.append(el('small', '', 'Delivery'), el('b', '', stop.place || stop.address || stop.name || 'Destination'));
+    routeRow.append(pick, dist, drop);
+
+    const foot = el('div', 'htn-act-foot');
+    const navBtn = btn('htn-mini-btn primary', '🧭 Start Trip', () => startDeliveryRide(stop));
+    const maps = el('a', 'htn-mini-btn', '🗺 Maps');
+    maps.href = routeLink(stop);
+    maps.target = '_blank';
+    maps.rel = 'noopener';
+    const doneBtn = btn('htn-mini-btn done', '✓ Done', () => finishJob('delivery', stop.id));
+    foot.append(navBtn, maps, doneBtn);
+
+    activeBox.append(head, custRow, timeline, routeRow, foot);
+  } else if (ride) {
+    const head = el('div', 'htn-act-head');
+    const hLeft = el('div', '');
+    hLeft.append(el('h3', 'htn-act-title', 'Active Trip'), el('span', 'htn-act-id', 'Voice ride active'));
+    const pill = btn('htn-status-btn', 'In Transit', () => startRideMode(ride.to));
+    head.append(hLeft, pill);
+
+    const custRow = el('div', 'htn-cust-row');
+    const custTxt = el('div', '');
+    custTxt.style.minWidth = '0';
+    custTxt.append(el('span', 'htn-cust-lbl', 'Destination'), el('b', 'htn-cust-name', ride.to));
+    custRow.append(custTxt);
+
+    const timeline = buildRouteTimeline(50);
+
+    const routeRow = el('div', 'htn-route-row');
+    const pick = el('div', 'htn-loc');
+    pick.append(el('small', '', 'Pickup'), el('b', '', 'Your Location'));
+    const dist = el('span', 'htn-dist-pill', 'Live');
+    const drop = el('div', 'htn-loc right');
+    drop.append(el('small', '', 'Drop'), el('b', '', ride.to));
+    routeRow.append(pick, dist, drop);
+
+    const foot = el('div', 'htn-act-foot');
+    const maps = el('a', 'htn-mini-btn', '🗺 Maps');
+    maps.href = mapsUrl(ride.to);
+    maps.target = '_blank';
+    maps.rel = 'noopener';
+    const endBtn = btn('htn-mini-btn done', '✓ End Ride', () => finishJob('ride'));
+    foot.append(btn('htn-mini-btn primary', '🎙 Guide', () => startRideMode(ride.to)), maps, endBtn);
+
+    activeBox.append(head, custRow, timeline, routeRow, foot);
+  } else {
+    const head = el('div', 'htn-act-head');
+    const hLeft = el('div', '');
+    hLeft.append(el('h3', 'htn-act-title', 'Active Trip'), el('span', 'htn-act-id', 'No active delivery'));
+    head.append(hLeft, btn('htn-status-btn', 'Start Ride', () => askDestination()));
+    const msg = el('p', 'htn-empty-msg', 'Add order screenshots or say a drop address to navigate your delivery trip.');
+    const foot = el('div', 'htn-act-foot');
+    foot.append(
+      btn('htn-mini-btn primary', '📷 Add Orders', () => $('htn-files')?.click()),
+      btn('htn-mini-btn', '+ Voice Drop', () => askDelivery()),
+    );
+    activeBox.append(head, msg, foot);
+  }
 }
 
 const mapsUrl = (place) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}&travelmode=driving`;
@@ -2468,6 +2409,7 @@ async function orbListen(mode = 'menu', { quiet = false } = {}) {
 async function routeHeard(heard, { quiet = false } = {}) {
   const hasNumber = /\d/.test(heard);
   const intent = parseIntent(heard);
+  if (/open (chat|chatbot)|chatbot kholo|चैट\s*खोल/i.test(heard)) { openVeloceChat(); return; }
   if (intent === 'sos' || SOS_ANY_LANG.test(heard)) { startSosCountdown(); return; } // "bachao", "രക്ഷിക്കൂ"… in every language
   // A screenshot route is running: "call", "navigate", "done", "next" act on the current stop
   // "45 rupees, 6 km, pickup 1.5" -> is this order worth it?
@@ -2529,8 +2471,33 @@ async function askSarvam(text) {
 }
 const aTthinking = () => ({ 'hi-IN': 'सोच रहे हैं…', 'mr-IN': 'विचार करत आहे…', 'bn-IN': 'ভাবছি…', 'ta-IN': 'யோசிக்கிறேன்…', 'te-IN': 'ఆలోచిస్తున్నాను…', 'kn-IN': 'ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ…', 'ml-IN': 'ആലോചിക്കുന്നു…', 'gu-IN': 'વિચારી રહ્યા છીએ…', 'pa-IN': 'ਸੋਚ ਰਹੇ ਹਾਂ…' }[pf.lang] || 'Thinking…');
 
+function openVeloceChat() {
+  document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+  openChat({ lang: pf.lang, talk, listen, context: {}, onCommand: async (text) => {
+    const t = String(text).toLowerCase();
+    if (/(earnings|income|kamai|कमाई)/i.test(t)) { await talk(`Today's earnings are ${inr(hm.today?.earnings || 0)}.`, pf.lang); return true; }
+    if (/(pending deliveries|deliveries|डिलीवरी|ऑर्डर)/i.test(t)) { await talk(getDeliveries().length ? `You have ${getDeliveries().length} pending deliveries.` : 'There are no pending deliveries.', pf.lang); return true; }
+    if (/(sos|help|बचाओ)/i.test(t)) { sendSos(); await talk('SOS started.', pf.lang); return true; }
+    return false;
+  } });
+  $('chat').classList.add('active');
+  $('toolbar').hidden = true;
+}
+$('chat-back')?.addEventListener('click', () => { closeChat(); startHome(); });
+$('chat-form')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('chat-input');
+  const text = input.value.trim();
+  if (text) { input.value = ''; sendChat(text); }
+});
+$('chat-mic')?.addEventListener('click', micChat);
+$('chat-new')?.addEventListener('click', newChat);
+
 document.querySelectorAll('#hm-opts [data-opt], #toolbar [data-opt]').forEach((b) => b.addEventListener('click', () => {
   const o = b.dataset.opt;
+  if (b.closest('#hm-opts')) {
+    document.querySelectorAll('#hm-opts .hd-card').forEach((item) => item.classList.toggle('is-active', item === b));
+  }
   if (speakingNow > 0) interruptSpeech(); // a new menu stops the last menu's voice
   if (o === 'past') { openPast(); return; }
   if (!$('home').classList.contains('active')) backHome(); // toolbar used on the past deliveries page
@@ -2539,6 +2506,7 @@ document.querySelectorAll('#hm-opts [data-opt], #toolbar [data-opt]').forEach((b
   if (o === 'earn') openEarnings();
   if (o === 'del') openDeliveries();
   if (o === 'near') openNearbyMenu();
+  if (o === 'chat') { openVeloceChat(); return; }
   if (o === 'chai') openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
   if (o === 'settings') openSettingsMenu();
 }));
@@ -2549,6 +2517,16 @@ new MutationObserver(() => {
   clearTimeout(heardTimer);
   if ($('hm-heard').textContent) heardTimer = setTimeout(() => { $('hm-heard').textContent = ''; }, 8000);
 }).observe($('hm-heard'), { childList: true, characterData: true, subtree: true });
+$('hm-top-past')?.addEventListener('click', () => openPast());
+$('hm-top-settings')?.addEventListener('click', () => openSettingsMenu());
+$('htn-today-income')?.addEventListener('click', () => openEarnings());
+$('htn-check-profit')?.addEventListener('click', () => askOrder());
+$('htn-files')?.addEventListener('change', (e) => {
+  const inp = e.currentTarget;
+  const files = [...(inp.files || [])];
+  inp.value = '';
+  if (files.length) importScreens(delCtx(), files, wT(3));
+});
 $('hm-sostop').addEventListener('click', () => startSosCountdown());
 
 // ---------- Past deliveries (date, place, money earned) ----------
@@ -2626,14 +2604,12 @@ async function openSettingsMenu() {
 
     // 4. Emergency Contacts Card
     const c1 = s.contacts?.[0] || { name: s.contactName, phone: s.contactPhone };
-    const c2 = s.contacts?.[1];
     const ctCard = el('div', 'st-card');
     ctCard.append(el('div', 'st-title', `🆘 ${sT('contacts')}`));
     const cr1 = el('div', 'st-row'); cr1.innerHTML = `<span>${sT('c1')}:</span> <b>${c1?.name ? c1.name + ' (' + c1.phone + ')' : (c1?.phone || sT('notSet'))}</b>`;
-    const cr2 = el('div', 'st-row'); cr2.innerHTML = `<span>${sT('c2')}:</span> <b>${c2?.name ? c2.name + ' (' + c2.phone + ')' : (c2?.phone || sT('notSet'))}</b>`;
     const editCt = el('button', 'st-edit-btn', `✏️ ${sT('edit')} ${sT('contacts')}`);
     editCt.onclick = async () => { closePanel(); sfFromHome = true; await startSafety(); setSafetyPage(1); };
-    ctCard.append(cr1, cr2, editCt);
+    ctCard.append(cr1, editCt);
     wrap.append(ctCard);
 
     // 5. Bike costs for the order check
@@ -2705,6 +2681,7 @@ async function startRide(raw) {
   if (!place) return;
   hm.s.ride = { to: place, startedAt: new Date().toISOString() };
   try { await saveSettings({ ride: hm.s.ride }); } catch { /* storage unavailable */ }
+  renderMenu();
   // Open Ride Mode immediately without any network lag or dead element exceptions!
   startRideMode(place);
 }
@@ -2723,7 +2700,7 @@ function showRide(place, speakIt) {
 // After a ride or delivery: "How much did you earn?" -> saved as a trip
 async function finishJob(kind, deliveryId) {
   hm.job = { kind, deliveryId, place: kind === 'ride' ? hm.s.ride?.to : getDeliveries().find((d) => d.id === deliveryId)?.place };
-  if (kind === 'ride') { hm.s.ride = null; $('hm-route-card').hidden = true; try { await saveSettings({ ride: null }); } catch { /* ignore */ } }
+  if (kind === 'ride') { hm.s.ride = null; $('hm-route-card').hidden = true; try { await saveSettings({ ride: null }); } catch { /* ignore */ } renderMenu(); }
   panel((p) => {
     p.append(el('h3', 'hm-ph', wT(8)));
     const row = el('div', 'hm-addrow');
@@ -2789,7 +2766,7 @@ async function askOrder() {
 
 // ---------- 3. Pending deliveries (added by the rider; Swiggy/Zomato don't share orders) ----------
 const getDeliveries = () => (Array.isArray(hm.s.deliveries) ? hm.s.deliveries : []);
-async function setDeliveries(list) { hm.s.deliveries = list; showLeft(); try { await saveSettings({ deliveries: list }); } catch { /* ignore */ } }
+async function setDeliveries(list) { hm.s.deliveries = list; showLeft(); renderHomeTripNav(); try { await saveSettings({ deliveries: list }); } catch { /* ignore */ } }
 async function removeDelivery(id) { await setDeliveries(getDeliveries().filter((d) => d.id !== id)); }
 function openDeliveries(speakIt = true) {
   // Screenshots of orders -> read, sorted by distance, run by voice (see deliveries.js)
@@ -2841,10 +2818,12 @@ async function startDeliveryRide(d) {
   if (!place) return;
   hm.s.ride = { to: place, startedAt: new Date().toISOString(), deliveryId: d.id };
   try { await saveSettings({ ride: hm.s.ride }); } catch { /* storage unavailable */ }
+  renderMenu();
   startRideMode(place, {
     onEnd: async () => {
       hm.s.ride = null;
       try { await saveSettings({ ride: null }); } catch { /* ignore */ }
+      renderMenu();
       finishJob('delivery', d.id);
       startDashboardVoice();
     },

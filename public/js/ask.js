@@ -4,6 +4,7 @@
 // No server (GitHub Pages), no key, offline, limit reached: the rider hears a polite line, nothing breaks.
 
 import { KINDS, kindName, nT, getPosition, geocode, findPlaces, haversine, sayDist, speakDist, mapsLink } from './nearby.js';
+import { voiceTiming } from './debug.js';
 
 // [0 one moment, 1 can't answer now, 2 {k} near {p}: {n}, {d} from you, 3 {k} near {p}: {n}, 4 no {k} near {p}, 5 thinking]
 const A = {
@@ -51,19 +52,28 @@ export const PLACE_CUE = /reach|when i get|on the way|within|\d+\s*(km|kilo)|प
 const apiUrl = (p) => new URL(`./api/${p}`, document.baseURI).href;
 
 // POST /api/ask. Always resolves: {ok:true, ...} or {ok:false, reason}. reason "no_server" = no backend (GitHub Pages).
-export async function callAsk(q, lang, ctx = {}) {
-  if (navigator.onLine === false) return { ok: false, reason: 'offline' };
+export async function callAsk(q, lang, ctx = {}, history = []) {
+  if (navigator.onLine === false) {
+    voiceTiming('Reply', 0, 'local');
+    return { ok: false, reason: 'offline' };
+  }
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 11000);
+  const start = performance.now();
   try {
     const r = await fetch(apiUrl('ask'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-      body: JSON.stringify({ q: String(q).slice(0, 300), lang, ctx }), signal: ctl.signal,
+      body: JSON.stringify({ q: String(q).slice(0, 300), lang, ctx, messages: history.slice(-10) }), signal: ctl.signal,
     });
-    if (!r.ok) return { ok: false, reason: r.status === 404 || r.status === 405 ? 'no_server' : 'error' };
+    if (!r.ok) {
+      voiceTiming('Reply', performance.now() - start, r.status === 404 || r.status === 405 ? 'local' : 'server');
+      return { ok: false, reason: r.status === 404 || r.status === 405 ? 'no_server' : 'error' };
+    }
     const j = await r.json().catch(() => null);
+    voiceTiming('Reply', performance.now() - start, 'server');
     return j && typeof j === 'object' ? j : { ok: false, reason: 'no_server' };
   } catch (e) {
+    voiceTiming('Reply', performance.now() - start, 'local');
     return { ok: false, reason: e?.name === 'AbortError' ? 'error' : 'offline' };
   } finally { clearTimeout(timer); }
 }
@@ -91,7 +101,7 @@ export async function answerAsk(text, ctx) {
   let res;
   let here = null;
   try {
-    here = await quickPos(1500); // a recent GPS fix is instant; don't hold the question up for a cold GPS
+    here = await quickPos(500); // a recent GPS fix is instant; don't hold the question up for a cold GPS
     const actx = {};
     if (here) { actx.lat = +here.lat.toFixed(5); actx.lng = +here.lon.toFixed(5); }
     if (rideTo) actx.dest = rideTo;

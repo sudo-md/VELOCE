@@ -19,9 +19,30 @@ test('health and config still work', async () => {
   assert.equal(h.status, 200);
   assert.equal(h.data.ok, true);
   assert.equal(h.data.db, process.env.TEST_PG ? 'postgres' : 'sqlite');
-  assert.deepEqual((await s.req('GET', '/api/config')).data, { sarvam: false, ask: false, translate: false });
+  assert.deepEqual((await s.req('GET', '/api/config')).data, { sarvam: false, ask: false, translate: false, mapsBrowserKey: null, googleRoutes: false });
   assert.deepEqual((await s.req('POST', '/api/ask', { body: { q: 'hi', lang: 'en' } })).data, { ok: false, reason: 'no_key' });
   assert.equal((await s.req('POST', '/api/tts', { body: { text: 'hi' } })).status, 503);
+});
+
+test('community presence lists first names without exposing client ids or locations', async () => {
+  const firstId = `member-a-${Math.random().toString(36).slice(2, 10)}`;
+  const secondId = `member-b-${Math.random().toString(36).slice(2, 10)}`;
+  const first = await s.req('GET', `/api/community?cid=${firstId}&name=Anita%20Sharma&lat=12.9716&lng=77.5946`);
+  assert.equal(first.data.onlineNow, 1);
+  assert.deepEqual(first.data.onlineMembers, [{ name: 'Anita' }]);
+
+  const joined = await s.req('GET', `/api/community?cid=${secondId}&name=Meera%20Kumar`);
+  assert.equal(joined.data.onlineNow, 2);
+  assert.deepEqual(joined.data.onlineMembers.map((member) => member.name).sort(), ['Anita', 'Meera']);
+  for (const member of joined.data.onlineMembers) {
+    assert.deepEqual(Object.keys(member), ['name']);
+    assert.equal(JSON.stringify(member).includes(firstId), false);
+    assert.equal(JSON.stringify(member).includes(secondId), false);
+  }
+
+  const refreshed = await s.req('GET', `/api/community?cid=${secondId}&name=Meera%20Rao`);
+  assert.equal(refreshed.data.onlineNow, 2, 'a returning client refreshes its presence instead of duplicating it');
+  assert.ok(refreshed.data.onlineMembers.some((member) => member.name === 'Meera'));
 });
 
 test('OTP demo flow: send, verify, new rider, resend limit', async () => {
@@ -125,7 +146,7 @@ test('profile save, read and validation', async () => {
   const { token } = await s.login();
   const p = { name: 'Ravi Kumar', age: 27, lang: 'hi-IN', vehicleNo: 'KA 01 AB 1234',
     insurance: { company: 'Acko', policy: 'P1', expiry: '2027-03-01' },
-    contacts: [{ name: 'Amma', phone: '+919876543210' }, { name: 'Raju', phone: '9123456789' }] };
+    contacts: [{ name: 'Amma', phone: '+919876543210' }] };
   const put = await s.req('PUT', '/api/profile', { token, body: p });
   assert.equal(put.status, 200);
   const got = (await s.req('GET', '/api/profile', { token })).data.profile;
@@ -133,14 +154,14 @@ test('profile save, read and validation', async () => {
   assert.equal(got.age, 27);
   assert.equal(got.vehicleNo, 'KA 01 AB 1234');
   assert.deepEqual(got.insurance, p.insurance);
-  assert.deepEqual(got.contacts[1], { name: 'Raju', phone: '+919123456789' });
+  assert.deepEqual(got.contacts[0], { name: 'Amma', phone: '+919876543210' });
 
   await s.req('PUT', '/api/profile', { token, body: { lang: 'ta-IN' } }); // partial update keeps the rest
   const after2 = (await s.req('GET', '/api/profile', { token })).data.profile;
   assert.equal(after2.lang, 'ta-IN');
   assert.equal(after2.name, 'Ravi Kumar');
 
-  for (const bad of [{ name: 'x'.repeat(61) }, { contacts: [1, 2, 3].map(() => ({ name: 'a', phone: '+919876543210' })) },
+  for (const bad of [{ name: 'x'.repeat(61) }, { contacts: [1, 2].map(() => ({ name: 'a', phone: '+919876543210' })) },
     { contacts: [{ name: 'a', phone: '+15551234567' }] }, { age: 7 }, { insurance: 'yes' }]) {
     const r = await s.req('PUT', '/api/profile', { token, body: bad });
     assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 60));
