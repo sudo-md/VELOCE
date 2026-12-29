@@ -4,8 +4,10 @@
 // Web limits: the screen stays on (Wake Lock) and Veloce must stay open; listening pauses while Veloce speaks.
 
 import { nearbyIntent, answerNearby, getPosition, geocode, routeInfo, sayDist, sayMin, mapsLink, fetchLiveNavigationRoute, noteFix, haversine } from './nearby.js';
+import { createMapView, fetchGoogleRoute, fetchGoogleGeocode, googleMapsDirUrl } from './map.js';
 import { answerAsk, QUESTION, PLACE_CUE } from './ask.js';
 import { startHeadset, stopHeadset } from './headset.js';
+import { callAsk } from './ask.js';
 
 // [0 title, 1 listening, 2 speaking, 3 paused, 4 pause mic, 5 resume mic, 6 end ride, 7 hint,
 //  8 started (spoken), 9 paused (spoken), 10 cancelled, 11 no mic support]
@@ -450,7 +452,18 @@ export function openRideMode(ctx) {
   const title = el('p', 'rm-kicker', rT(lang, 0));
   const dest = el('h2', 'rm-dest', ctx.place);
   const info = el('p', 'rm-info', '');
-  top.append(title, dest, info);
+  const tripLine = el('p', 'rm-trip-line', `Destination · ${ctx.place}`);
+  const progress = el('div', 'rm-trip-progress');
+  const progressBar = el('div', 'rm-trip-progress-bar');
+  progress.append(progressBar);
+  const gps = el('p', 'rm-gps', 'Getting GPS…');
+  const navigate = el('a', 'rm-navigate', 'Open in Google Maps');
+  navigate.href = googleMapsDirUrl(ctx.place, 'two-wheeler');
+  navigate.target = '_blank';
+  navigate.rel = 'noopener';
+  const mapBox = el('div', 'rm-map-box');
+  mapBox.hidden = true;
+  top.append(title, dest, tripLine, progress, gps, navigate, mapBox, info);
 
   // Turn-by-turn navigation engine: live GPS road routing
   const fallbackFn = NAV_STEPS[lang] || NAV_STEPS['en-IN'];
@@ -531,7 +544,7 @@ export function openRideMode(ctx) {
     advanceStep(false);
   });
   const mapsBtn = el('a', 'rm-nav-btn maps', nv(lang, 5));
-  mapsBtn.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(ctx.place)}`;
+  mapsBtn.href = googleMapsDirUrl(ctx.place, 'two-wheeler');
   mapsBtn.target = '_blank';
   mapsBtn.rel = 'noopener';
   navCtrls.append(repBtn, nextBtn, mapsBtn);
@@ -549,10 +562,28 @@ export function openRideMode(ctx) {
   const sosBtn = btn('rm-b sos', 'SOS', () => ctx.onSos());
   const endBtn = btn('rm-b end', rT(lang, 6), () => endRide());
   row.append(pauseBtn, sosBtn, endBtn);
-  root.append(top, navCard, orb, state, heard, card, hint, row);
+  const chat = el('div', 'rm-chat');
+  const chatInput = el('input', 'rm-chat-input');
+  chatInput.placeholder = 'Message Veloce';
+  const chatMic = el('button', 'rm-chat-mic', 'Mic');
+  chatMic.type = 'button';
+  const chatSend = el('button', 'rm-chat-send', 'Send');
+  chatSend.type = 'button';
+  const sendRideChat = async () => {
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = '';
+    const res = await callAsk(text, lang);
+    if (res?.ok && res.reply) ctx.talk?.(String(res.reply), lang);
+  };
+  chatSend.onclick = sendRideChat;
+  chatInput.onkeydown = (e) => { if (e.key === 'Enter') sendRideChat(); };
+  chatMic.onclick = async () => { try { const text = await ctx.listen?.({ lang }); if (text) { chatInput.value = text; sendRideChat(); } } catch {} };
+  chat.append(chatInput, chatMic, chatSend);
+  root.append(top, navCard, orb, state, heard, card, hint, chat, row);
   ctx.appRoot.append(root);
 
-  st = { ctx, root, orb, state, heard, card, info, pauseBtn, rec: null, active: true, paused: false, speaking: false, quickEnds: 0, startedAt: 0, wake: null, timer: null, dest: null, reassuranceTimer, watchId: null, advanceStep, repeatStep: () => { playNavChime(); setTimeout(() => ctx.talk(steps[stepIdx].spoken, lang), 350); } };
+  st = { ctx, root, orb, state, heard, card, info, pauseBtn, rec: null, active: true, paused: false, speaking: false, quickEnds: 0, startedAt: 0, wake: null, timer: null, dest: null, reassuranceTimer, watchId: null, mapView: null, advanceStep, repeatStep: () => { playNavChime(); setTimeout(() => ctx.talk(steps[stepIdx].spoken, lang), 350); } };
   orb.addEventListener('click', () => {
     if (st.speaking) { ctx.interrupt?.(); return; } // tap to stop an answer
     if (st.paused) resume();
@@ -591,31 +622,103 @@ export function openRideMode(ctx) {
   st.timer = setInterval(refreshInfo, 120000);
   if (!SR) { setState('paused'); heard.textContent = rT(lang, 11); }
 
-  // Fetch real road navigation from OSRM + satellite GPS immediately
-  fetchLiveNavigationRoute(ctx.place).then((liveRoute) => {
-    if (!st || !st.active) return;
-    if (liveRoute && (liveRoute.totalMetres > 0 || (liveRoute.steps && liveRoute.steps.length))) {
-      const realSteps = buildRealSteps(liveRoute, ctx.place, lang);
-      if (realSteps && realSteps.length) {
-        steps = realSteps;
-        stepIdx = 0;
-        stepDistCovered = 0;
-        const distStr = formatRoadDistance(liveRoute.totalMetres, lang);
-        const durStr = formatRoadDuration(liveRoute.totalSeconds, lang);
-        info.textContent = `${distStr} · ${durStr}`;
-        updateNavUI();
-        playNavChime();
-        setTimeout(() => {
-          if (!st || !st.active) return;
-          const startAsk = lang === 'ml-IN' ? `${ctx.place}-ലേക്ക് വഴി റെഡി. ${distStr}, ${durStr}. യാത്ര തുടങ്ങിയോ? 'Start ride' എന്ന് പറയുക അല്ലെങ്കിൽ വണ്ടി എടുക്കുക.`
-            : lang === 'hi-IN' ? `${ctx.place} का रास्ता तैयार है। ${distStr}, ${durStr}। क्या आपने चलना शुरू किया? 'राइड शुरू' बोलें या चलना शुरू करें।`
-            : `Route to ${ctx.place} ready. ${distStr}, ${durStr}. Have you started riding? Say 'Start ride' or begin rolling to follow live.`;
-          st.lastPrompt = startAsk;
-          ctx.talk(`${startAsk} ${steps[0].spoken}`, lang);
-          scheduleReassurance();
-        }, 350);
-        return;
+  // Try shared Google Maps (TWO_WHEELER route + live map) first; fall back to existing OSRM flow
+  async function loadRideRoute() {
+    let here = null;
+    try { here = await getPosition(); } catch { /* wait for watchPosition */ }
+
+    const geo = await fetchGoogleGeocode(ctx.place, here, lang);
+    const destPt = geo?.ok && !geo.unclear && geo.matches[0] ? geo.matches[0] : null;
+    const centerPt = here || destPt;
+
+    // Show the shared Google Map as soon as we have either rider position or destination coords
+    if (centerPt && st && st.active) {
+      mapBox.hidden = false;
+      const mv = await createMapView(mapBox, { center: { lat: centerPt.lat, lng: centerPt.lon }, zoom: 13 });
+      if (mv && st && st.active) {
+        st.mapView = mv;
+        if (here) mv.setUserPosition({ lat: here.lat, lon: here.lon });
+        if (destPt) {
+          mv.setStops([{ lat: destPt.lat, lon: destPt.lon, name: ctx.place }], { numbered: false });
+          navigate.href = googleMapsDirUrl(destPt, 'two-wheeler');
+          mapsBtn.href = googleMapsDirUrl(destPt, 'two-wheeler');
+        }
+        mv.fitToPoints([here, destPt].filter(Boolean));
+      } else {
+        mapBox.hidden = true;
       }
+    }
+
+    if (here) {
+      const gRoute = await fetchGoogleRoute({
+        origin: { lat: here.lat, lng: here.lon },
+        destination: destPt ? { lat: destPt.lat, lng: destPt.lon } : ctx.place,
+        lang,
+      });
+      if (gRoute && st && st.active) {
+        const leg = gRoute.legs?.[0];
+        const endPt = destPt || (leg?.endLocation ? { lat: leg.endLocation.lat, lon: leg.endLocation.lng } : null);
+        if (endPt) {
+          navigate.href = googleMapsDirUrl(endPt, 'two-wheeler');
+          mapsBtn.href = googleMapsDirUrl(endPt, 'two-wheeler');
+        }
+        if (st.mapView) {
+          if (endPt) st.mapView.setStops([{ lat: endPt.lat, lon: endPt.lon, name: ctx.place }], { numbered: false });
+          if (gRoute.encodedPolyline) st.mapView.setPolyline(gRoute.encodedPolyline);
+          st.mapView.fitToPoints([here, endPt].filter(Boolean));
+        }
+        const gSteps = (leg?.steps || []).map((s, idx, arr) => {
+          const isLast = idx === arr.length - 1;
+          const distStr = formatRoadDistance(s.distanceMeters || 0, lang);
+          const txt = s.instruction || (isLast ? nv(lang, 13, { p: ctx.place }) : nv(lang, 10, { p: ctx.place, d: distStr, t: formatRoadDuration(s.durationSeconds || 0, lang) }));
+          const nextTxt = !isLast && arr[idx + 1]?.instruction ? `${nv(lang, 12)}${arr[idx + 1].instruction}` : nv(lang, 15);
+          return {
+            ico: isLast ? '🏁' : (String(s.maneuver).includes('LEFT') ? '↰' : String(s.maneuver).includes('RIGHT') ? '↱' : '⬆️'),
+            dist: distStr,
+            txt,
+            next: nextTxt,
+            spoken: txt,
+            rawDistance: s.distanceMeters || 0,
+            targetCoords: s.endLocation ? { lat: s.endLocation.lat, lon: s.endLocation.lng } : (endPt || null),
+          };
+        });
+        return {
+          totalMetres: gRoute.distanceMeters || 0,
+          totalSeconds: gRoute.durationSeconds || 0,
+          googleSteps: gSteps,
+          destCoords: endPt,
+        };
+      }
+    }
+    return fetchLiveNavigationRoute(ctx.place);
+  }
+
+  loadRideRoute().then((liveRoute) => {
+    if (!st || !st.active) return;
+    const realSteps = liveRoute?.googleSteps?.length
+      ? liveRoute.googleSteps
+      : (liveRoute && (liveRoute.totalMetres > 0 || (liveRoute.steps && liveRoute.steps.length))
+        ? buildRealSteps(liveRoute, ctx.place, lang)
+        : null);
+    if (realSteps && realSteps.length) {
+      steps = realSteps;
+      stepIdx = 0;
+      stepDistCovered = 0;
+      const distStr = formatRoadDistance(liveRoute.totalMetres, lang);
+      const durStr = formatRoadDuration(liveRoute.totalSeconds, lang);
+      info.textContent = `${distStr} · ${durStr}`;
+      updateNavUI();
+      playNavChime();
+      setTimeout(() => {
+        if (!st || !st.active) return;
+        const startAsk = lang === 'ml-IN' ? `${ctx.place}-ലേക്ക് വഴി റെഡി. ${distStr}, ${durStr}. യാത്ര തുടങ്ങിയോ? 'Start ride' എന്ന് പറയുക അല്ലെങ്കിൽ വണ്ടി എടുക്കുക.`
+          : lang === 'hi-IN' ? `${ctx.place} का रास्ता तैयार है। ${distStr}, ${durStr}। क्या आपने चलना शुरू किया? 'राइड शुरू' बोलें या चलना शुरू करें।`
+          : `Route to ${ctx.place} ready. ${distStr}, ${durStr}. Have you started riding? Say 'Start ride' or begin rolling to follow live.`;
+        st.lastPrompt = startAsk;
+        ctx.talk(`${startAsk} ${steps[0].spoken}`, lang);
+        scheduleReassurance();
+      }, 350);
+      return;
     }
     // Fallback if no steps parsed
     updateNavUI();
@@ -647,7 +750,9 @@ export function openRideMode(ctx) {
     try {
       st.watchId = navigator.geolocation.watchPosition((pos) => {
         const { latitude, longitude, speed } = pos.coords;
+        gps.textContent = 'GPS active';
         noteFix(latitude, longitude); // keeps answers instant (no waiting for a new GPS fix)
+        st?.mapView?.setUserPosition({ lat: latitude, lon: longitude });
         const now = Date.now();
         const dt = Math.max(0.5, (now - lastTime) / 1000);
         lastTime = now;
@@ -661,6 +766,8 @@ export function openRideMode(ctx) {
           if (d >= 2.5 && d < 300) {
             stepDistCovered += d;
             totalTraveled += d;
+            const target = steps[stepIdx]?.rawDistance || 0;
+            if (target > 0) progressBar.style.width = `${Math.min(100, (stepDistCovered / target) * 100)}%`;
 
             const speedKmh = speed != null && speed >= 0 ? (speed * 3.6) : (d / dt * 3.6);
 
@@ -697,7 +804,7 @@ export function openRideMode(ctx) {
         }
         lastLat = latitude;
         lastLng = longitude;
-      }, () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 6000 });
+      }, () => { gps.textContent = 'GPS off'; }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 6000 });
     } catch {}
   }
 
@@ -714,7 +821,10 @@ export function closeRideMode() {
   clearTimeout(st.autoNavTimer);
   if (st.watchId != null && navigator.geolocation) {
     try { navigator.geolocation.clearWatch(st.watchId); } catch {}
+    st.watchId = null;
   }
+  try { st.mapView?.destroy(); } catch {}
+  st.mapView = null;
   stopRec();
   stopHeadset();
   clearInterval(st.timer);

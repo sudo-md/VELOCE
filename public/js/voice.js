@@ -17,9 +17,12 @@
 //   'tts-failed'  speaking failed: show the text on screen
 // lang: 'hi' | 'en' | 'hi-IN' | 'en-IN' (any 'xx-IN' passes through). Default 'hi-IN'.
 
+import { voiceTiming, markRiderStopped, logVoiceTotal } from './debug.js';
+
 const LISTEN_MAX_MS = 10000;      // hard stop for one utterance
 const NO_SPEECH_MS = 5000;        // give up if nothing is said
-const END_SILENCE_MS = 1200;      // stop recording after this much silence once speech started
+const END_SILENCE_MS = 800;       // stop recording after this much silence once speech started
+const START_TIMEOUT_MS = 2500;    // don't wait forever for a browser recognizer to start
 const CONFIG_TIMEOUT_MS = 3000;
 const STT_TIMEOUT_MS = 15000;
 const TTS_TIMEOUT_MS = 10000;
@@ -99,12 +102,16 @@ async function sarvamAvailable() {
 
 let active = null; // { abort() } for the current listen
 let speaking = null; // { abort() } for the current speak
+let speakGeneration = 0;
+
+const isCurrentSpeak = (request) => speakGeneration === request;
 
 export function stopListening() {
   if (active) active.abort();
 }
 
 export function stopSpeaking() {
+  speakGeneration += 1;
   if (speaking) speaking.abort();
   try { globalThis.speechSynthesis?.cancel(); } catch { /* ignore */ }
 }
@@ -124,7 +131,7 @@ export async function listen({ lang } = {}) {
   // Phone recogniser first (instant, free); Sarvam only when the phone has none or can't do this language
   if (hasSR) {
     try { return await browserListen(language); } catch (err) {
-      if (err?.code === 'unsupported' && (await sarvamOk())) return sarvamListen(language);
+      if ((err?.code === 'unsupported' || err?.code === 'stt-failed') && (await sarvamOk())) return sarvamListen(language);
       throw err;
     }
   }
@@ -155,11 +162,13 @@ function browserListen(language) {
 
     let done = false;
     let transcript = '';
+    let startTimer = null;
     const session = {};
     const finish = (err, text) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(startTimer);
       if (active === session) active = null;
       if (err) reject(err); else resolve(text);
     };
@@ -168,6 +177,7 @@ function browserListen(language) {
       finish(voiceError('aborted'));
     };
 
+    rec.onstart = () => clearTimeout(startTimer);
     rec.onresult = (e) => {
       const parts = [];
       let final = false;
@@ -177,6 +187,7 @@ function browserListen(language) {
       }
       transcript = parts.join(' ').replace(/\s+/g, ' ').trim();
       if (final && transcript) {
+        markRiderStopped();
         try { rec.stop(); } catch { /* ignore */ }
         finish(null, transcript);
       }
@@ -185,6 +196,10 @@ function browserListen(language) {
     rec.onend = () => (transcript ? finish(null, transcript) : finish(voiceError('no-speech')));
 
     const timer = setTimeout(() => { try { rec.stop(); } catch { /* ignore */ } }, LISTEN_MAX_MS);
+    startTimer = setTimeout(() => {
+      try { rec.abort(); } catch { /* ignore */ }
+      finish(voiceError('stt-failed', 'recognizer start timeout'));
+    }, START_TIMEOUT_MS);
     active = session;
     try {
       rec.start();
@@ -214,6 +229,7 @@ async function sarvamListen(language) {
   if (!blob || blob.size < 1000) throw voiceError('no-speech');
 
   let data;
+  const sttStart = performance.now();
   try {
     const res = await fetchWithTimeout(`./api/stt?lang=${encodeURIComponent(language)}`, {
       method: 'POST',
@@ -227,6 +243,7 @@ async function sarvamListen(language) {
     sttBroken = true; // use the browser voice from now on in this session
     throw voiceError('stt-failed', err?.message);
   }
+  voiceTiming('Speech-to-text', performance.now() - sttStart);
   const text = String(data?.transcript || '').trim();
   if (!text) throw voiceError('no-speech');
   return text;
@@ -250,6 +267,7 @@ function record(stream) {
     let ctx = null;
     let poll = null;
     const started = Date.now();
+    const recStarted = started;
     let heardAt = 0;
     let lastLoud = 0;
     const session = {};
@@ -267,6 +285,8 @@ function record(stream) {
     rec.onerror = (e) => { cleanup(); reject(voiceError('no-mic', e?.error?.message)); };
     rec.onstop = () => {
       cleanup();
+      voiceTiming('Recording', Date.now() - recStarted);
+      markRiderStopped();
       if (aborted) reject(voiceError('aborted'));
       else if (!heardAt && ctx) reject(voiceError('no-speech'));
       else resolve(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/webm' }));
@@ -309,47 +329,128 @@ export async function speak(text, { lang } = {}) {
   const language = normLang(lang);
   stopListening();
   stopSpeaking();
+  const request = speakGeneration;
 
-  if (!ttsBroken && globalThis.Audio && (await sarvamAvailable())) {
+  if (!ttsBroken && globalThis.Audio && isCurrentSpeak(request) && (await sarvamAvailable())) {
+    if (!isCurrentSpeak(request)) return;
     try {
-      await sarvamSpeak(say, language);
+      await sarvamSpeak(say, language, request);
+      if (!isCurrentSpeak(request)) return;
       return;
     } catch (err) {
+      if (!isCurrentSpeak(request)) return;
       if (err?.code === 'aborted') throw err;
       if (!isOffline()) ttsBroken = true;
       // fall through to the browser voice
     }
   }
-  await browserSpeak(say, language);
+  if (!isCurrentSpeak(request)) return;
+  await browserSpeak(say, language, request);
 }
 
-async function sarvamSpeak(text, language) {
-  const res = await fetchWithTimeout('./api/tts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, lang: language }),
-  }, TTS_TIMEOUT_MS);
-  if (!res.ok) throw voiceError('tts-failed', `tts HTTP ${res.status}`);
-  const blob = await res.blob();
-  if (!blob.size) throw voiceError('tts-failed', 'empty audio');
+// Replies already spoken in this visit play again without the network.
+const PHRASES_MAX = 40;
+const phrases = new Map(); // `${language}|${text}` -> Blob, oldest first
+function keepPhrase(key, blob) {
+  phrases.delete(key);
+  phrases.set(key, blob);
+  if (phrases.size > PHRASES_MAX) phrases.delete(phrases.keys().next().value);
+}
+const canStream = () => {
+  try { return Boolean(globalThis.MediaSource?.isTypeSupported?.('audio/mpeg')); } catch { return false; }
+};
 
-  const url = URL.createObjectURL(blob);
-  const audio = new Audio(url);
+function sarvamSpeak(text, language, request) {
+  const key = `${language}|${text}`;
   return new Promise((resolve, reject) => {
+    const ctrl = new AbortController();
     let done = false;
+    let audio = null;
+    let url = '';
+    let timer = null;
+    let ttsRequestStart = null;
+    let ttsLogged = false;
     const session = {};
     const finish = (err) => {
       if (done) return;
       done = true;
-      URL.revokeObjectURL(url);
+      clearTimeout(timer);
+      if (err) { try { ctrl.abort(); audio?.pause(); } catch { /* ignore */ } }
+      if (url) URL.revokeObjectURL(url);
       if (speaking === session) speaking = null;
       if (err) reject(err); else resolve();
     };
-    session.abort = () => { try { audio.pause(); } catch { /* ignore */ } finish(voiceError('aborted')); };
+    // Set before the request, so a tap stops a reply that is still on its way
+    session.abort = () => finish(voiceError('aborted'));
     speaking = session;
-    audio.onended = () => finish();
-    audio.onerror = () => finish(voiceError('tts-failed', 'audio playback error'));
-    Promise.resolve(audio.play()).catch((err) => finish(voiceError('tts-failed', err?.message)));
+    const waitMore = () => { clearTimeout(timer); timer = setTimeout(() => finish(voiceError('tts-failed', 'timeout')), TTS_TIMEOUT_MS); };
+    const play = (src) => {
+      url = URL.createObjectURL(src);
+      audio = new Audio(url);
+      audio.onplay = () => {
+        if (!ttsLogged && ttsRequestStart != null) {
+          ttsLogged = true;
+          voiceTiming('Text-to-speech', performance.now() - ttsRequestStart);
+          logVoiceTotal();
+        }
+      };
+      audio.onended = () => finish();
+      audio.onerror = () => finish(voiceError('tts-failed', 'audio playback error'));
+      Promise.resolve(audio.play()).catch((err) => finish(voiceError('tts-failed', err?.message)));
+    };
+    const playBlob = (blob) => { clearTimeout(timer); play(blob); };
+
+    (async () => {
+      const saved = phrases.get(key);
+      if (!isCurrentSpeak(request)) { finish(); return; }
+      if (saved) { keepPhrase(key, saved); playBlob(saved); return; }
+      waitMore();
+      ttsRequestStart = performance.now();
+      const res = await fetch('./api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, lang: language }),
+        signal: ctrl.signal,
+      });
+      if (!isCurrentSpeak(request)) { finish(); return; }
+      if (!res.ok) throw voiceError('tts-failed', `tts HTTP ${res.status}`);
+      const type = res.headers.get('content-type') || '';
+      if (!/audio\/mpeg/i.test(type) || !res.body || !canStream()) {
+        const blob = await res.blob();
+        if (!isCurrentSpeak(request)) { finish(); return; }
+        if (!blob.size) throw voiceError('tts-failed', 'empty audio');
+        if (done) return;
+        keepPhrase(key, blob);
+        playBlob(blob);
+        return;
+      }
+      // Start speaking with the first piece, while the rest is still arriving
+      const media = new MediaSource();
+      const opened = new Promise((r) => media.addEventListener('sourceopen', r, { once: true }));
+      play(media);
+      await opened;
+      const buffer = media.addSourceBuffer('audio/mpeg');
+      const reader = res.body.getReader();
+      const parts = [];
+      for (;;) {
+        const { value, done: last } = await reader.read();
+        if (done) return;
+        if (last) break;
+        if (!isCurrentSpeak(request)) { finish(); return; }
+        waitMore();
+        parts.push(value);
+        await new Promise((ok, bad) => {
+          buffer.addEventListener('updateend', ok, { once: true });
+          buffer.addEventListener('error', bad, { once: true });
+          buffer.appendBuffer(value);
+        });
+      }
+      if (!isCurrentSpeak(request)) { finish(); return; }
+      clearTimeout(timer);
+      if (!parts.length) throw voiceError('tts-failed', 'empty audio');
+      if (media.readyState === 'open') media.endOfStream();
+      keepPhrase(key, new Blob(parts, { type: 'audio/mpeg' }));
+    })().catch((err) => finish(err?.code ? err : voiceError('tts-failed', err?.message)));
   });
 }
 
@@ -382,12 +483,14 @@ function pickVoice(voices, language) {
   );
 }
 
-async function browserSpeak(text, language) {
+async function browserSpeak(text, language, request) {
+  if (!isCurrentSpeak(request)) return;
   const synth = globalThis.speechSynthesis;
   const Utterance = globalThis.SpeechSynthesisUtterance;
   if (!synth || !Utterance) throw voiceError('no-tts');
 
   const voice = pickVoice(await loadVoices(synth), language);
+  if (!isCurrentSpeak(request)) return;
 
   return new Promise((resolve, reject) => {
     const u = new Utterance(text);
@@ -409,6 +512,7 @@ async function browserSpeak(text, language) {
     const safety = setTimeout(() => finish(), Math.max(4000, text.length * 120) + 3000);
 
     u.onend = () => finish();
+    u.onstart = () => { if (isCurrentSpeak(request)) logVoiceTotal(); };
     u.onerror = (e) => {
       const stopped = e?.error === 'interrupted' || e?.error === 'canceled';
       finish(voiceError(stopped ? 'aborted' : 'tts-failed', e?.error));

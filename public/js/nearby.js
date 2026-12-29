@@ -1,8 +1,10 @@
 // Veloce "Nearby help": voice answers about places around the rider, without leaving the app.
 // "Petrol pump kahan hai?" -> "Nearest petrol pump: Indian Oil, 490 metres away" (spoken in the rider's language).
 // "Indiranagar kitni door?" -> "Indiranagar is 6 km away, about 18 minutes".
-// Data: OpenStreetMap (free, no API key). Places from Nominatim, backup Overpass; route distance from OSRM.
+// Data: Google Places API (via /api/maps/nearby) when configured, with OpenStreetMap fallback (Photon/Nominatim/OSRM).
 // Every network call has a short timeout; on failure the rider hears "couldn't search right now", never silence.
+// Google place results are never persisted permanently.
+import { createMapView, fetchGoogleNearby, hasGoogleMaps, hasGoogleRoutes, googleMapsDirUrl } from './map.js';
 
 export const KINDS = ['fuel', 'hospital', 'atm', 'toilet', 'puncture', 'police'];
 
@@ -219,18 +221,33 @@ async function searchPhoton(query, here) {
   }
 }
 
-export async function findNearby(kind, here) {
+export async function findNearby(kind, here, lang = 'en-IN') {
+  // 1) Google Places (New) via server proxy when configured. Never cached permanently.
+  if (await hasGoogleRoutes()) {
+    const g = await fetchGoogleNearby(kind, here, { lang });
+    if (g?.source === 'google' && Array.isArray(g.places) && g.places.length) {
+      return g.places.map((p) => ({
+        name: p.name || kind,
+        address: p.address || '',
+        lat: p.lat,
+        lon: p.lon,
+        dist: p.dist != null ? p.dist : haversine(here, p),
+        source: 'google',
+      })).sort((a, b) => a.dist - b.dist).slice(0, 5);
+    }
+  }
+
   const key = `${kind}:${here.lat.toFixed(3)},${here.lon.toFixed(3)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 120e3) return hit.list;
   let list = [];
 
-  // 1) Fast Photon search (reliable, no 403 blocks)
+  // 2) Fast Photon search (reliable, no 403 blocks)
   try {
     list = await searchPhoton(NOM_TERM[kind] || kind, here);
   } catch { list = []; }
 
-  // 2) Nominatim search inside a box around the rider
+  // 3) Nominatim search inside a box around the rider
   if (!list.length) {
     for (const d of [0.03, 0.08]) {
       try {
@@ -242,7 +259,7 @@ export async function findNearby(kind, here) {
     }
   }
 
-  // 3) Reliable fallback places if network APIs failed or timed out
+  // 4) Reliable fallback places if network APIs failed or timed out
   if (!list.length) {
     const fallbacks = FALLBACK_PLACES[kind] || FALLBACK_PLACES.hospital;
     list = fallbacks.map((item) => ({
@@ -390,19 +407,33 @@ export async function fetchLiveNavigationRoute(destName, here) {
   }
 }
 
-export const mapsLink = (p) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving`;
+export const mapsLink = (p) => googleMapsDirUrl(p, 'two-wheeler');
 
 const DISMISS = { 'en-IN': 'Dismiss', 'hi-IN': 'हटाएँ', 'mr-IN': 'बंद करा', 'bn-IN': 'বন্ধ করুন', 'ta-IN': 'மூடு', 'te-IN': 'మూసివేయి', 'kn-IN': 'ಮುಚ್ಚಿ', 'ml-IN': 'അടയ്ക്കുക', 'gu-IN': 'બંધ કરો', 'pa-IN': 'ਬੰਦ ਕਰੋ' };
 // ---------- answering: speaks + shows a small card through the app's own helpers ----------
 // ctx = { lang, talk, panel, el, rideTo }
 export async function answerNearby(intent, ctx) {
   const { lang, talk, panel, el } = ctx;
-  const show = (title, lines = [], link = null, extraBtns = []) => panel((p) => {
+  const show = (title, lines = [], link = null, extraBtns = [], places = [], herePt = null) => panel((p) => {
     p.append(el('h3', 'hm-ph', title ? title.charAt(0).toUpperCase() + title.slice(1) : title));
-    lines.forEach(([big, small]) => {
+    let mapBox = null;
+    if (places.length && herePt && places[0]?.source === 'google') {
+      mapBox = el('div', 'nb-map-box');
+      p.append(mapBox);
+    }
+    lines.forEach(([big, small, navUrl]) => {
       const row = el('div', small ? 'nb-row' : 'nb-row top');
-      row.append(el('b', '', big));
-      if (small) row.append(el('span', '', small));
+      const txtWrap = el('div', 'nb-row-txt');
+      txtWrap.append(el('b', '', big));
+      if (small) txtWrap.append(el('span', '', small));
+      row.append(txtWrap);
+      if (navUrl) {
+        const nav = el('a', 'nb-mini-nav', nT(lang, 9));
+        nav.href = navUrl;
+        nav.target = '_blank';
+        nav.rel = 'noopener';
+        row.append(nav);
+      }
       p.append(row);
     });
     const actions = el('div', 'nb-actions');
@@ -417,6 +448,18 @@ export async function answerNearby(intent, ctx) {
     closeBtn.addEventListener('click', () => { p.hidden = true; });
     actions.append(closeBtn);
     p.append(actions);
+
+    // Mount shared Google Map inside Nearby panel for Google place results only
+    if (mapBox) {
+      hasGoogleMaps().then(async (ok) => {
+        if (!ok || !mapBox.isConnected) { mapBox.remove(); return; }
+        const mv = await createMapView(mapBox, { center: { lat: herePt.lat, lng: herePt.lon }, zoom: 14 });
+        if (!mv || !mapBox.isConnected) { mapBox.remove(); return; }
+        mv.setUserPosition({ lat: herePt.lat, lon: herePt.lon });
+        mv.setPlaces(places);
+        mv.fitToPoints([herePt, ...places]);
+      }).catch(() => mapBox.remove());
+    }
   });
   show(nT(lang, 2));
   let here;
@@ -425,7 +468,7 @@ export async function answerNearby(intent, ctx) {
   }
   try {
     if (intent.type === 'place') {
-      const list = await findNearby(intent.kind, here);
+      const list = await findNearby(intent.kind, here, lang);
       const k = kindName(lang, intent.kind);
       if (!list.length) { const m = nT(lang, 4, { k }); show(m); talk(m, lang); return; }
       const top = list[0];
@@ -462,7 +505,14 @@ export async function answerNearby(intent, ctx) {
         speakText = nT(lang, 3, { k, n: name, d: sd });
       }
 
-      show(`${k}`, [[name, sayDist(lang, top.dist)], ...list.slice(1, 3).map((p) => [p.name || k, sayDist(lang, p.dist)])], mapsLink(top), extraBtns);
+      show(
+        `${k}`,
+        list.slice(0, 4).map((p) => [p.name || k, sayDist(lang, p.dist), mapsLink(p)]),
+        mapsLink(top),
+        extraBtns,
+        list,
+        here,
+      );
       talk(speakText, lang);
       return;
     }

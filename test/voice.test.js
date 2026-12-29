@@ -179,3 +179,31 @@ test('sarvam:true but no MediaRecorder: listen uses browser recognition', async 
   const { listen } = await freshVoice();
   assert.equal(await listen(), 'Swiggy order 45 rupaye');
 });
+
+test('slow old sarvam request does not play after a newer speak request', async () => {
+  let ttsCalls = 0;
+  let played = 0;
+  setGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL() {} });
+  setGlobal('Audio', class {
+    play() { played++; this.onended?.(); return Promise.resolve(); }
+    pause() {}
+  });
+  setGlobal('fetch', async (url, opts = {}) => {
+    if (url === './api/config') return Response.json({ sarvam: true });
+    if (url === './api/tts') {
+      ttsCalls++;
+      if (ttsCalls === 1) await new Promise((resolve) => setTimeout(resolve, 60));
+      return new Response(new Uint8Array(2000), { status: 200, headers: { 'Content-Type': 'audio/wav' } });
+    }
+    throw new TypeError('fetch failed');
+  });
+
+  const { speak } = await freshVoice();
+  const old = speak('old reply');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await speak('new reply');
+  await old;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(ttsCalls, 2);
+  assert.equal(played, 1);
+});
