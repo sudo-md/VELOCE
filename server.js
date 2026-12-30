@@ -1154,6 +1154,41 @@ app.post('/api/translate', express.json({ limit: '8kb' }), async (req, res) => {
   return res.json({ ok: false, reason: 'error' });
 });
 
+const VISITOR_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const VISITOR_SOURCES = new Set(['web', 'name', 'profile', 'safety', 'home', 'demo']);
+
+// POST /api/checkin { visitorId, name?, age?, lang?, vehicleNo?, source?, bumpVisit? }
+// Saves riders directly to the `visitors` table without requiring OTP login.
+app.post('/api/checkin', express.json({ limit: '8kb' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!state.db) return res.status(503).json({ ok: false, error: 'Database unavailable' });
+  if (!allow(`checkin:${req.ip}`, 40, 60e3)) return res.status(429).json({ ok: false, error: 'Too many check-ins' });
+
+  const b = isPlainObject(req.body) ? req.body : {};
+  const id = typeof b.visitorId === 'string' && VISITOR_ID_RE.test(b.visitorId.trim()) ? b.visitorId.trim() : '';
+  if (!id) return res.status(400).json({ ok: false, error: 'Valid visitorId is required' });
+
+  const name = cleanText(b.name, 60);
+  let age = null;
+  if (b.age != null && b.age !== '') {
+    const n = Number(b.age);
+    if (Number.isInteger(n) && n >= 14 && n <= 100) age = n;
+  }
+  const rawLang = String(b.lang || '').trim();
+  const lang = /^[a-z]{2}-IN$/i.test(rawLang) ? rawLang.slice(0, 2).toLowerCase() + '-IN' : '';
+  const vehicleNo = cleanText(b.vehicleNo, 20).toUpperCase();
+  const source = VISITOR_SOURCES.has(b.source) ? b.source : 'web';
+  const bumpVisit = b.bumpVisit === true;
+
+  try {
+    const visitor = await state.db.upsertVisitor({ id, name, age, lang, vehicleNo, source, bumpVisit, now: nowIso() });
+    return res.json({ ok: true, visitor });
+  } catch (err) {
+    console.error(`Checkin POST failed: ${err?.message || err}`);
+    return res.status(500).json({ ok: false, error: 'Could not save check-in' });
+  }
+});
+
 app.get('/api/community', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!state.db) return res.status(503).json({ ok: false, error: 'Database unavailable' });
@@ -1613,9 +1648,17 @@ app.get('/admin', adminAuth, async (req, res) => {
   htmlHeaders(res);
   const stats = await state.db.adminStats(istMidnightIso(istDay()));
   const riders = await state.db.latestRiders(50);
+  const visitors = await state.db.listVisitors(100);
   const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '-');
-  const tiles = [['Total riders', stats.riders], ['Signups today', stats.signupsToday], ['Entries synced', stats.entries], ['SOS events', stats.sos], ['Receipts', stats.receipts]]
-    .map(([k, v]) => `<dt>${k}</dt><dd>${Number(v).toLocaleString('en-IN')}</dd>`).join('');
+  const tiles = [
+    ['Visitors (no OTP)', stats.visitors],
+    ['Active today', stats.visitorsToday],
+    ['Total riders (OTP)', stats.riders],
+    ['Signups today', stats.signupsToday],
+    ['Entries synced', stats.entries],
+    ['SOS events', stats.sos],
+    ['Receipts', stats.receipts],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${Number(v).toLocaleString('en-IN')}</dd>`).join('');
   const ask = await state.db.getAskDay(istDay());
   const askAll = await state.db.askTotals();
   const spentToday = askCost(ask.inputTokens, ask.outputTokens);
@@ -1638,13 +1681,19 @@ app.get('/admin', adminAuth, async (req, res) => {
   const askBox = `<section style="border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:16px 0">
 <h2 style="font-size:18px;margin:4px 0">Sarvam usage</h2>${askWarn}
 <dl>${askRows}</dl><p>Model ${escapeHtml(ASK_MODEL)}. Estimate: input ₹10 and output ₹25 per million tokens. Day resets at midnight IST.</p></section>`;
+  const visitorRows = visitors.map((v) => `<tr><td>${escapeHtml(v.name || '(entered app)')}</td><td>${escapeHtml(v.lang || '-')}</td>
+<td class="n">${v.age ?? '-'}</td><td>${escapeHtml(v.vehicle_no || '-')}</td><td>${escapeHtml(v.source || '-')}</td>
+<td class="n">${v.visits}</td><td>${escapeHtml(when(v.first_seen_at))}</td><td>${escapeHtml(when(v.last_seen_at))}</td></tr>`).join('');
   const rows = riders.map((r) => `<tr><td><a href="./admin/rider/${encodeURIComponent(r.id)}?${keyQ(req)}">${escapeHtml(r.name || '(no name)')}</a></td><td>${escapeHtml(r.phone_masked)}</td><td>${escapeHtml(r.lang || '-')}</td>
 <td>${escapeHtml(when(r.created_at))}</td><td>${escapeHtml(when(r.last_seen_at))}</td><td class="n">${r.entry_count}</td></tr>`).join('');
   return res.type('html').send(page('Veloce admin', `<div class="card" style="max-width:960px">
 <h1>Veloce admin</h1><p>Database: ${escapeHtml(state.db.kind)}. Times in IST.</p>
 <dl>${tiles}</dl>
 ${askBox}
-<h2 style="font-size:18px">Latest ${riders.length} riders</h2>
+<h2 style="font-size:18px">Visitors &amp; names entered (latest ${visitors.length})</h2>
+<div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Language</th><th class="n">Age</th><th>Vehicle</th><th>From</th><th class="n">Visits</th><th>First seen</th><th>Last active</th></tr></thead>
+<tbody>${visitorRows || '<tr><td colspan="8">No visitors yet</td></tr>'}</tbody></table></div>
+<h2 style="font-size:18px;margin-top:24px">Latest ${riders.length} OTP riders</h2>
 <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Phone</th><th>Language</th><th>Signed up</th><th>Last active</th><th class="n">Entries</th></tr></thead>
 <tbody>${rows || '<tr><td colspan="6">No riders yet</td></tr>'}</tbody></table></div></div>`));
 });
