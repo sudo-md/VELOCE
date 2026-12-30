@@ -22,6 +22,7 @@ import {
   sendVeloceAgentContext,
   sendVeloceAgentText,
   interruptVeloceAgent,
+  stopVeloceAgent,
 } from './elevenlabs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -403,6 +404,77 @@ async function handleAgentToolCall(name, params = {}) {
 }
 
 let pfLastAgentStep = 0;
+let lastAgentHomeCmd = '';
+let lastAgentHomeAt = 0;
+const NOT_A_PLACE = /^(hi|hello|hey|yes|yeah|yep|ok|okay|sure|haan|ha|ji|athe|sheri|sari|aanu|no|nope|cancel|stop|back|close|start|ride|go|let'?s go|please|thanks|thank you)$/i;
+function extractPlaceFromRidePhrase(t) {
+  const s = String(t || '').trim();
+  const m = s.match(/(?:.*\b(?:to|towards)\b|.*(?:il\s*ekku|ilekk))\s+([a-zA-Z\u0900-\u0DFF\s]{2,40})$/i);
+  if (!m) return '';
+  const cand = extractPlace(m[1]);
+  if (!cand || cand.length < 3 || NOT_A_PLACE.test(cand) || OPT_WORDS.ride.test(cand)) return '';
+  return cand;
+}
+
+function handleAgentHomeTranscript(text) {
+  if (!$('home')?.classList.contains('active')) return false;
+  const t = String(text || '').trim();
+  if (!t || t.length < 2) return false;
+  const key = t.toLowerCase();
+  if (key === lastAgentHomeCmd && Date.now() - lastAgentHomeAt < 2500) return false;
+
+  // Step 2 of ride voice flow: agent asked "Where do you want to go?" and rider answered e.g. "I want to go to Thrissur"
+  if (hm.mode === 'dest') {
+    if (/(cancel|stop|never mind|vendam|venda|mat|nahi|no thanks)/i.test(t)) {
+      hm.mode = null;
+      if ($('hm-route-card')) $('hm-route-card').hidden = true;
+      return true;
+    }
+    const place = extractPlace(t);
+    if (!place || place.length < 3 || NOT_A_PLACE.test(place) || /^(where|what|how|why|who|when)/i.test(place)) return false;
+    // Ignore bare "ride" repeats while waiting for a destination
+    if (/^(oru\s+)?(ride|trip|savari|sawari)(\s+(poyal|pokam|pokaam|povaam|povam|start|shuru|chalo))?$/i.test(place)) return false;
+    lastAgentHomeCmd = key;
+    lastAgentHomeAt = Date.now();
+    hm.mode = null;
+    if ($('hm-route-card')) $('hm-route-card').hidden = true;
+    sendVeloceAgentContext(`Rider chose destination: ${place}. Confirm warmly in ${LANGS[pf.lang] || pf.lang} that we are starting the ride to ${place} now.`);
+    startRide(place);
+    return true;
+  }
+
+  // Step 1 of ride voice flow: e.g. "nammake oru ride poyal", "let's go for a ride", "start a ride to Thrissur"
+  if (!/\d/.test(t) && OPT_WORDS.ride?.test(t) && !PAST_WORDS?.test(t)) {
+    lastAgentHomeCmd = key;
+    lastAgentHomeAt = Date.now();
+    const inlinePlace = extractPlaceFromRidePhrase(t);
+    if (inlinePlace) {
+      sendVeloceAgentContext(`Rider wants to ride to ${inlinePlace}. Confirm warmly in ${LANGS[pf.lang] || pf.lang} that we are starting the ride to ${inlinePlace} now.`);
+      startRide(inlinePlace);
+      return true;
+    }
+    askDestination({ fromAgent: true });
+    return true;
+  }
+
+  // Other clear app commands even when the ElevenLabs Agent is active
+  const hasAction =
+    /open (chat|chatbot)|chatbot kholo|चैट\s*खोल/i.test(t) ||
+    parseIntent(t) !== null ||
+    SOS_ANY_LANG.test(t) ||
+    looksLikeOrder(t) ||
+    Boolean(nearbyIntent(t, { rideTo: hm.s.ride?.to })) ||
+    Boolean(OPT_WORDS.settings?.test(t)) ||
+    Boolean(OPT_WORDS.del?.test(t)) ||
+    Boolean(OPT_WORDS.earn?.test(t)) ||
+    Boolean(PAST_WORDS?.test(t)) ||
+    Boolean(parseEntry(t));
+  if (!hasAction) return false;
+  lastAgentHomeCmd = key;
+  lastAgentHomeAt = Date.now();
+  routeHeard(t, { quiet: true });
+  return true;
+}
 const PF_STEP_PROMPT = {
   lang: 'Rider is on PROFILE SETUP step 1 (LANGUAGE). Ask briefly which language they prefer (English, Hindi, Malayalam, Tamil, Telugu, Kannada, Marathi, Bengali, Gujarati, or Punjabi). Wait for their answer — do not talk over them.',
   name: 'Rider is on PROFILE SETUP step 2 (NAME). Ask briefly for their name and wait.',
@@ -469,6 +541,10 @@ function startGlobalAgent(contextNote = '') {
       if ($('pf-status') && $('profile')?.classList.contains('active')) {
         $('pf-status').textContent = `“${text}”`;
         handleAgentProfileTranscript(text);
+        return;
+      }
+      if ($('home')?.classList.contains('active')) {
+        handleAgentHomeTranscript(text);
       }
     },
     onAgentText: (text) => {
@@ -537,7 +613,11 @@ $('start').addEventListener('click', () => {
 
 $('start-new-user').addEventListener('click', () => {
   clearInterval(featureTimer);
-  startGlobalAgent('User started profile setup as a new rider.');
+  // Let VELOCE's guided voice flow (ElevenLabs Flash v2.5 TTS -> Sarvam) own Profile Setup
+  // so it asks Language -> Name -> Age cleanly without a free-chat agent interrupting.
+  stopVeloceAgent();
+  agentConnecting = false;
+  agentStartedFromUser = false;
   startProfile();
 });
 
@@ -546,7 +626,11 @@ $('try-demo').addEventListener('click', async () => {
   if (b.disabled) return;
   b.disabled = true;
   try {
-    startGlobalAgent('User chose Try demo mode.');
+    // Keep Home controlled by VELOCE's command engine (ElevenLabs TTS + fast actions);
+    // the conversational ElevenLabs Agent connects on demand inside Veloce Chat.
+    stopVeloceAgent();
+    agentConnecting = false;
+    agentStartedFromUser = false;
     // Use the visitor's area for the sample deliveries if location comes quickly
     const here = await Promise.race([getPosition().catch(() => null), new Promise((r) => { setTimeout(() => r(null), 2500); })]);
     if (!(await startDemo({ here }))) { toast('This device already has rider data. The demo cannot replace it.'); return; }
@@ -613,7 +697,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=66').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=68').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -1424,11 +1508,13 @@ function listenRouteBrowser(lang = 'en-IN') {
 
 function extractPlace(raw) {
   let s = String(raw).trim();
-  s = s.replace(/^(i['’]?m|i am|we['’]?re|we are)?\s*(planning\s+to\s+go|going|heading|travelling|traveling|riding)?\s*(to|towards)?\s*/i, '');
-  s = s.replace(/^(to|towards)\s+/i, '');
-  s = s.replace(/^(ഞാൻ|ഞങ്ങൾ)?\s*(പോകാൻ\s+ഉദ്ദേശിക്കുന്നത്|പോകുന്നത്|പോകാൻ\s+പ്ലാൻ\s+ചെയ്യുന്നത്)?\s*/u, '');
-  s = s.replace(/(ലേക്ക്|ഇലേക്ക്|യിലേക്ക്|റ്റേക്ക്|ത്തേക്ക്)?\s*(ആണ്\s+പോകുന്നത്|പോകുന്നു|പോകാൻ)?$/u, '');
-  s = s.replace(/^(मैं|हम)?\s*(जा\s+रहे\s+हैं|जाना\s+चाहते\s+हैं|जा\s+रहा\s+हूँ)?\s*/u, '');
+  s = s.replace(/^(i['’]?m|i am|we['’]?re|we are|nammake|nammakku|namukku|njan|enikku)?\s*(want\s+to\s+go|wanna\s+go|need\s+to\s+go|take\s+me|let'?s\s+go|planning\s+to\s+go|going|heading|travelling|traveling|riding|go|drive|navigate|start\s+a\s+ride|oru\s+ride)?\s*(to|towards|for)?\s*/i, '');
+  s = s.replace(/^(to|towards|for)\s+/i, '');
+  s = s.replace(/\s+(pokam|pokaam|poyal|poyalo|povaam|povam|poyi|pokanam|poganam|jaana|jana|chalo|please|now)$/i, '');
+  s = s.replace(/^(ഞാൻ|ഞങ്ങൾ|നമുക്ക്|എനിക്ക്)?\s*(പോകാൻ\s+ഉദ്ദേശിക്കുന്നത്|പോകുന്നത്|പോകാൻ\s+പ്ലാൻ\s+ചെയ്യുന്നത്|പോകണം|പോകാം)?\s*/u, '');
+  s = s.replace(/(ലേക്ക്|ഇലേക്ക്|യിലേക്ക്|റ്റേക്ക്|ത്തേക്ക്)?\s*(ആണ്\s+പോകുന്നത്|പോകുന്നു|പോകാൻ|പോകാം|പോകണം)?$/u, '');
+  s = s.replace(/^(मैं|हम|मुझे)?\s*(जा\s+रहे\s+हैं|जाना\s+चाहते\s+हैं|जा\s+रहा\s+हूँ|जाना\s+है|ले\s+चलो)?\s*/u, '');
+  s = s.replace(/[.,!?।]+$/g, '').trim();
   return s.trim() || raw.trim();
 }
 
@@ -1749,10 +1835,13 @@ async function startHome() {
   visitBumped = true;
 
   wireRouteVoice();
-  if (agentStartedFromUser && isVeloceAgentActive()) {
-    sendVeloceAgentContext(`User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${pf.lang}. Today's earnings: ₹${hm.today?.earnings || 0}.`);
+  // Activate the ElevenLabs Agent cleanly on Home (after guided Profile Setup finishes!)
+  // so it talks naturally in the rider's language while still triggering real app actions.
+  const homeCtx = `User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Today's earnings: ₹${hm.today?.earnings || 0}. Keep replies to 1 short sentence. If the rider asks to start a ride (e.g. "nammake oru ride poyal"), say yes warmly in their language and ask where they want to go. When they give a place, confirm briefly that the ride is starting.`;
+  if (isVeloceAgentActive()) {
+    sendVeloceAgentContext(homeCtx);
   } else {
-    startDashboardVoice();
+    startGlobalAgent(homeCtx);
   }
 }
 
@@ -2563,7 +2652,7 @@ const wT = (i, vars = {}) => String((W[pf.lang] || W['en-IN'])[i]).replace(/\{(\
 
 // Spoken words that pick an option, in all 10 languages (plus common English/Hinglish)
 const OPT_WORDS = {
-  ride: /ride|trip|drive|navigat|savari|sawari|chalo|shuru|सवारी|राइड|ट्रिप|चलो|शुरू|सुरू|चला|রাইড|যাত্রা|চলো|சவாரி|பயணம்|ரைடு|ரைட்|போகலாம்|రైడ్|ప్రయాణం|వెళ్దాం|ರೈಡ್|ಪ್ರಯಾಣ|ಹೋಗೋಣ|റൈഡ്|യാത്ര|പോകാം|ട്രിപ്പ്|રાઇડ|સવારી|ચાલો|ਰਾਈਡ|ਸਵਾਰੀ|ਚੱਲੋ/i,
+  ride: /ride|trip|drive|navigat|savari|sawari|chalo|shuru|poyal|pokam|pokaam|poyalo|povaam|povam|pogu|vellam|chalen|yaatra|सवारी|राइड|ट्रिप|चलो|शुरू|सुरू|चला|রাইড|যাত্রা|চলো|சவாரி|பயணம்|ரைடு|ரைட்|போகலாம்|రైడ్|ప్రయాణం|వెళ్దాం|ರೈಡ್|ಪ್ರಯಾಣ|ಹೋಗೋಣ|റൈഡ്|യാത്ര|പോകാം|പോയാലോ|ട്രിപ്പ്|રાઇડ|સવારી|ચાલો|ਰਾਈਡ|ਸਵਾਰੀ|ਚੱਲੋ/i,
   earn: /earn|income|money|how much|kamai|kitna|hisaab|hisab|कमाई|कितना|हिसाब|पैसे|किती|हिशोब|আয়|কত|হিসাব|টাকা|வருமானம்|சம்பா|எவ்வளவு|கணக்கு|సంపాదన|ఎంత|లెక్క|డబ్బు|ಗಳಿಕೆ|ಎಷ್ಟು|ಲೆಕ್ಕ|ಹಣ|വരുമാനം|എത്ര|കണക്ക്|പൈസ|കാശ്|કમાણી|કેટલું|હિસાબ|પૈસા|ਕਮਾਈ|ਕਿੰਨਾ|ਹਿਸਾਬ|ਪੈਸੇ|statistic|stats|revenue|profit|आमदनी|आंकड़े|आँकड़े|उत्पन्न|मिळकत|উপার্জন|রোজগার|வருமான|ஆதாயம்|ఆదాయ|సంపాదన|ಆದಾಯ|ವರಮಾನ|ಸಂಪಾದನೆ|വരുമാന|സമ്പാദ്യ|ആദായ|സ്ഥിതിവിവര|ലാഭ|આવક|કમાઈ|ਆਮਦਨ|ਆਮਦਨੀ/i,
   del: /deliver|order|pending|parcel|डिलीवरी|डिलिव्हरी|ऑर्डर|बाकी|पार्सल|ডেলিভারি|অর্ডার|বাকি|டெலிவரி|ஆர்டர்|நிலுவை|డెలివరీ|ఆర్డర్|పెండింగ్|ಡೆಲಿವರಿ|ಆರ್ಡರ್|ಬಾಕಿ|ഡെലിവറി|ഓർഡർ|ബാക്കി|ડિલિવરી|ઓર્ડર|બાકી|ਡਿਲੀਵਰੀ|ਆਰਡਰ|ਬਾਕੀ/i,
   settings: /setting|settings|profile|dark mode|light mode|theme|सेट|सेटिंग|सेटिंग्स|प्रोफाइल|സെറ്റി|സെറ്റിംഗ്|അമൈപ്പുകൾ|సెట్టి/i,
@@ -2842,7 +2931,8 @@ const aTthinking = () => ({ 'hi-IN': 'सोच रहे हैं…', 'mr-IN'
 
 function openVeloceChat() {
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
-  if (agentStartedFromUser) startGlobalAgent('User opened Veloce Chat.');
+  stopDashboardVoice();
+  startGlobalAgent('User opened Veloce Chat.');
   openChat({ lang: pf.lang, talk, listen, context: {}, onCommand: async (text) => {
     if (isVeloceAgentActive() && sendVeloceAgentText(text)) return true;
     const t = String(text).toLowerCase();
@@ -2854,7 +2944,13 @@ function openVeloceChat() {
   $('chat').classList.add('active');
   $('toolbar').hidden = true;
 }
-$('chat-back')?.addEventListener('click', () => { closeChat(); startHome(); });
+$('chat-back')?.addEventListener('click', () => {
+  stopVeloceAgent();
+  agentConnecting = false;
+  agentStartedFromUser = false;
+  closeChat();
+  startHome();
+});
 $('chat-form')?.addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $('chat-input');
@@ -3030,20 +3126,26 @@ async function openSettingsMenu() {
 }
 
 // ---------- 1. Start a ride ----------
-async function askDestination() {
+async function askDestination({ fromAgent = false } = {}) {
   if (hm.s.ride?.to) { startRideMode(hm.s.ride.to); return; }
   closePanel();
+  hm.mode = 'dest';
   const card = $('hm-route-card');
   if (card) {
     if (card.parentElement !== $('hm-dock')) {
       $('hm-dock').insertBefore(card, $('hm-panel'));
-      const x = btn('hm-px', wT(15), () => { card.hidden = true; }); x.id = 'hm-route-x'; card.append(x);
+      const x = btn('hm-px', wT(15), () => { hm.mode = null; card.hidden = true; }); x.id = 'hm-route-x'; card.append(x);
     }
     $('hm-route-x').textContent = wT(15);
     card.hidden = false;
   }
   const sub = $('hm-route-sub');
   if (sub) sub.textContent = hT(32);
+  if (fromAgent || isVeloceAgentActive()) {
+    // ElevenLabs Agent owns the conversation: let it reply warmly & ask the destination without overlapping!
+    sendVeloceAgentContext(`Rider wants to start a ride! Reply warmly in ${LANGS[pf.lang] || pf.lang} saying YES and asking "Where would you like to go?" Wait for the destination name.`);
+    return;
+  }
   await talk(hT(31), pf.lang);
   orbListen('dest');
 }
