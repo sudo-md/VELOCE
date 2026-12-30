@@ -339,8 +339,43 @@ async function goNext() {
   else startProfile(settings);
 }
 
+// ---------- No-OTP visitor check-in (saves name/profile straight to the database) ----------
+const VISITOR_KEY = 'veloce.visitorId';
+let visitBumped = false;
+function getVisitorId() {
+  try {
+    let id = localStorage.getItem(VISITOR_KEY);
+    if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+      id = `v_${crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`}`;
+      localStorage.setItem(VISITOR_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+function sendCheckin(extra = {}) {
+  if (navigator.onLine === false) return;
+  const visitorId = getVisitorId();
+  if (!visitorId) return;
+  const body = {
+    visitorId,
+    name: extra.name ?? pf.name ?? hm.s?.name ?? '',
+    age: extra.age ?? (pf.age || hm.s?.age || null),
+    lang: extra.lang ?? pf.lang ?? hm.s?.lang ?? '',
+    vehicleNo: extra.vehicleNo ?? hm.s?.vehicleNo ?? '',
+    source: extra.source || 'web',
+    bumpVisit: extra.bumpVisit === true,
+  };
+  fetch('./api/checkin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=58').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=64').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -567,6 +602,8 @@ async function next() {
   if (key === 'name') {
     pf.name = cleanName($('pf-input').value) || '';
     if (!pf.name) { $('pf-err').textContent = qText('name')[1]; return; }
+    // Save name directly to the database right away (even before age/safety steps)
+    sendCheckin({ name: pf.name, lang: pf.lang, source: 'name' });
   }
   if (key === 'age') {
     const a = extractAge($('pf-input').value);
@@ -587,6 +624,7 @@ $('pf-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pr
 async function finishProfile() {
   try { await saveSettings({ lang: pf.lang, name: pf.name, age: Number(pf.age) }); } catch { /* storage unavailable */ }
   pushProfile(); // to the server (quietly skipped offline / without a backend)
+  sendCheckin({ name: pf.name, age: Number(pf.age), lang: pf.lang, source: 'profile' });
   $('done-title').textContent = `${ui(6)}, ${pf.name}!`;
   const card = $('done-card');
   card.innerHTML = '';
@@ -755,6 +793,7 @@ async function saveSafety() {
     });
   } catch { /* storage unavailable */ }
   pushProfile();
+  sendCheckin({ name: hm.s?.name || pf.name || '', vehicleNo: veh || '', lang: pf.lang, source: 'safety' });
   toast(`${sf('saved')} ✓`);
   await talk(sf('saved'), pf.lang);
   startHome();
@@ -1432,6 +1471,15 @@ async function startHome() {
   refreshWeek();
   homeEnteredAt = Date.now();
   initLiveStatus();
+  sendCheckin({
+    name: hm.s?.name || pf.name || '',
+    age: hm.s?.age || null,
+    lang: hm.s?.lang || pf.lang || '',
+    vehicleNo: hm.s?.vehicleNo || '',
+    source: hm.s?.demo ? 'demo' : 'home',
+    bumpVisit: !visitBumped,
+  });
+  visitBumped = true;
 
   wireRouteVoice();
   startDashboardVoice();
