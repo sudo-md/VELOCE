@@ -104,6 +104,7 @@ export async function startElevenAgentSession(handlers = {}) {
   let activeSources = [];
   let micNode = null;
   let micSource = null;
+  let micMute = null;
 
   const stopPlayback = () => {
     activeSources.forEach((src) => { try { src.stop(); } catch { /* ignore */ } });
@@ -132,7 +133,7 @@ export async function startElevenAgentSession(handlers = {}) {
     if (closed) return;
     closed = true;
     stopPlayback();
-    try { micNode?.disconnect(); micSource?.disconnect(); } catch { /* ignore */ }
+    try { micNode?.disconnect(); micSource?.disconnect(); micMute?.disconnect(); } catch { /* ignore */ }
     try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
     try { micCtx?.close(); playCtx?.close(); } catch { /* ignore */ }
     try { if (ws.readyState <= WebSocket.OPEN) ws.close(); } catch { /* ignore */ }
@@ -145,13 +146,17 @@ export async function startElevenAgentSession(handlers = {}) {
     if (micCtx) {
       micSource = micCtx.createMediaStreamSource(stream);
       micNode = micCtx.createScriptProcessor(2048, 1, 1);
+      // Silent sink so ScriptProcessor keeps firing without playing mic audio back through speakers
+      micMute = micCtx.createGain();
+      micMute.gain.value = 0;
       micNode.onaudioprocess = (e) => {
         if (closed || ws.readyState !== WebSocket.OPEN) return;
         const input = e.inputBuffer.getChannelData(0);
         ws.send(JSON.stringify({ user_audio_chunk: pcm16ToBase64(input) }));
       };
       micSource.connect(micNode);
-      micNode.connect(micCtx.destination);
+      micNode.connect(micMute);
+      micMute.connect(micCtx.destination);
     }
   };
 
@@ -213,10 +218,98 @@ export async function startElevenAgentSession(handlers = {}) {
 
   return {
     stop,
+    interrupt: stopPlayback,
     sendText(text) {
       if (!closed && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'user_message', text: String(text || '') }));
       }
     },
+    sendContext(text) {
+      if (!closed && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'contextual_update', text: String(text || '') }));
+      }
+    },
   };
+}
+
+// Persistent singleton session shared across Sign-in -> Profile -> Home -> Ride Mode -> Chat
+let sharedSession = null;
+let sharedState = 'closed';
+let sharedHandlers = {};
+let connectingPromise = null;
+
+export function isVeloceAgentActive() {
+  return Boolean(sharedSession) && sharedState !== 'closed' && sharedState !== 'error';
+}
+
+export function getVeloceAgentState() {
+  return sharedState;
+}
+
+export function setVeloceAgentHandlers(handlers = {}) {
+  sharedHandlers = { ...sharedHandlers, ...handlers };
+}
+
+export function stopVeloceAgent() {
+  const s = sharedSession;
+  sharedSession = null;
+  sharedState = 'closed';
+  try { s?.stop(); } catch { /* ignore */ }
+}
+
+export function interruptVeloceAgent() {
+  try { sharedSession?.interrupt?.(); } catch { /* ignore */ }
+}
+
+export function sendVeloceAgentText(text) {
+  if (!sharedSession) return false;
+  sharedSession.sendText(text);
+  return true;
+}
+
+export function sendVeloceAgentContext(text) {
+  if (!sharedSession) return false;
+  sharedSession.sendContext(text);
+  return true;
+}
+
+export async function ensureVeloceAgent(handlers = {}) {
+  sharedHandlers = { ...sharedHandlers, ...handlers };
+  if (isVeloceAgentActive()) return sharedSession;
+  if (connectingPromise) return connectingPromise;
+
+  connectingPromise = (async () => {
+    const status = await getElevenAgentStatus();
+    if (!status.configured) return null;
+    try {
+      const sess = await startElevenAgentSession({
+        onTranscript: (t) => sharedHandlers.onTranscript?.(t),
+        onAgentText: (t) => sharedHandlers.onAgentText?.(t),
+        onState: (s) => {
+          sharedState = s;
+          if (s === 'closed' || s === 'error') sharedSession = null;
+          sharedHandlers.onState?.(s);
+        },
+        onError: (e) => {
+          sharedState = 'error';
+          sharedSession = null;
+          sharedHandlers.onError?.(e);
+        },
+        onToolCall: async (name, params) => {
+          if (sharedHandlers.onToolCall) return sharedHandlers.onToolCall(name, params);
+          return { ok: false, error: 'no_handler' };
+        },
+      });
+      sharedSession = sess;
+      return sess;
+    } catch {
+      sharedSession = null;
+      sharedState = 'error';
+      return null;
+    } finally {
+      connectingPromise = null;
+    }
+  })();
+
+  return connectingPromise;
 }

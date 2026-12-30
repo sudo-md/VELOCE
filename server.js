@@ -153,11 +153,22 @@ async function callElevenTtsStream(text, lang) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ELEVEN_TIMEOUT_MS);
   const voiceId = ELEVEN_VOICE_ID();
-  const body = { text, model_id: ELEVEN_TTS_MODEL() };
+  const modelId = ELEVEN_TTS_MODEL();
+  const body = {
+    text,
+    model_id: modelId,
+    voice_settings: {
+      stability: 0.45,
+      similarity_boost: 0.75,
+      style: 0.15,
+      use_speaker_boost: true,
+    },
+  };
   const iso = String(lang || '').slice(0, 2).toLowerCase();
   if (ELEVEN_LANGS.has(iso)) body.language_code = iso;
   try {
-    const url = `${ELEVEN_BASE()}/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`;
+    // mp3_22050_32 starts much faster on mobile data with clear speech quality
+    const url = `${ELEVEN_BASE()}/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_22050_32`;
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -216,9 +227,19 @@ app.post('/api/tts', express.json({ limit: '32kb' }), async (req, res) => {
   if (!lang) return res.status(400).json({ error: `lang not supported: ${req.body?.lang}` });
 
   const wantProvider = String(req.body?.provider || '').trim().toLowerCase();
+  const iso = String(lang || '').slice(0, 2).toLowerCase();
+  const flashSupportsLang = ELEVEN_TTS_MODEL() !== 'eleven_flash_v2_5' || ELEVEN_LANGS.has(iso);
+  const useEleven = hasElevenKey() && wantProvider !== 'sarvam' && (flashSupportsLang || !hasSarvamKey() || wantProvider === 'elevenlabs');
   let elevenFallback = '';
-  // Prefer ElevenLabs Flash v2.5 streaming when configured (unless caller explicitly asks for Sarvam).
-  if (hasElevenKey() && wantProvider !== 'sarvam') {
+
+  // Prefer ElevenLabs Flash v2.5 streaming when configured and language is supported (with in-memory caching)
+  if (useEleven) {
+    const elCacheKey = `el|${ELEVEN_VOICE_ID()}|${ELEVEN_TTS_MODEL()}|${lang}|${text}`;
+    const elHit = ttsCache.get(elCacheKey);
+    if (elHit) {
+      res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Voice-Engine': 'elevenlabs-cache' });
+      return res.send(elHit);
+    }
     let cleanup = () => {};
     try {
       const out = await callElevenTtsStream(text, lang);
@@ -231,7 +252,13 @@ app.post('/api/tts', express.json({ limit: '32kb' }), async (req, res) => {
           'X-Voice-Engine': 'elevenlabs',
         });
         const stream = Readable.fromWeb(up.body);
-        stream.on('end', cleanup);
+        const parts = [];
+        const keep = text.length <= TTS_CACHE_CHARS;
+        stream.on('data', (chunk) => { if (keep) parts.push(Buffer.from(chunk)); });
+        stream.on('end', () => {
+          cleanup();
+          if (keep && parts.length) cacheTts(elCacheKey, Buffer.concat(parts));
+        });
         stream.on('error', () => { cleanup(); if (!res.headersSent) res.status(502).end(); else res.end(); });
         res.on('close', () => { cleanup(); stream.destroy(); });
         stream.pipe(res);
