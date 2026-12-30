@@ -105,6 +105,19 @@ function schema(pg) {
       react_help INTEGER NOT NULL DEFAULT 0
     )`,
     `CREATE INDEX IF NOT EXISTS community_created ON community_posts (created_at DESC)`,
+    // No-OTP visitor & rider check-ins (saved immediately when someone enters their name).
+    `CREATE TABLE IF NOT EXISTS visitors (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      age INTEGER,
+      lang TEXT NOT NULL DEFAULT '',
+      vehicle_no TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'web',
+      first_seen_at ${T} NOT NULL,
+      last_seen_at ${T} NOT NULL,
+      visits INTEGER NOT NULL DEFAULT 1
+    )`,
+    `CREATE INDEX IF NOT EXISTS visitors_last_seen ON visitors (last_seen_at DESC)`,
   ];
 }
 
@@ -443,6 +456,30 @@ export async function openDb({ url = process.env.DATABASE_URL, dataDir = process
       await run('DELETE FROM community_posts WHERE expires_at <= ?', [nowIso]);
     },
 
+    // ----- no-OTP visitor / rider check-ins -----
+    async upsertVisitor(v) {
+      const bump = v.bumpVisit ? 1 : 0;
+      await run(
+        `INSERT INTO visitors (id, name, age, lang, vehicle_no, source, first_seen_at, last_seen_at, visits)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT (id) DO UPDATE SET
+           name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE visitors.name END,
+           age = COALESCE(excluded.age, visitors.age),
+           lang = CASE WHEN excluded.lang <> '' THEN excluded.lang ELSE visitors.lang END,
+           vehicle_no = CASE WHEN excluded.vehicle_no <> '' THEN excluded.vehicle_no ELSE visitors.vehicle_no END,
+           source = CASE WHEN excluded.source <> '' THEN excluded.source ELSE visitors.source END,
+           last_seen_at = excluded.last_seen_at,
+           visits = visitors.visits + ?`,
+        [v.id, v.name || '', v.age ?? null, v.lang || '', v.vehicleNo || '', v.source || 'web', v.now, v.now, bump],
+      );
+      const r = await one('SELECT * FROM visitors WHERE id = ?', [v.id]);
+      return r ? { ...r, age: r.age == null ? null : num(r.age), visits: num(r.visits) } : null;
+    },
+    async listVisitors(limit = 100) {
+      const rows = await all('SELECT * FROM visitors ORDER BY last_seen_at DESC LIMIT ?', [limit]);
+      return rows.map((r) => ({ ...r, age: r.age == null ? null : num(r.age), visits: num(r.visits) }));
+    },
+
     // ----- admin edits -----
     // Admin changes get fresh updated_at and synced_at, so the rider's phone takes them on its next sync
     // (last write wins). Deletes are soft for the same reason: a hard delete would be re-uploaded.
@@ -469,6 +506,8 @@ export async function openDb({ url = process.env.DATABASE_URL, dataDir = process
         entries: await count('SELECT COUNT(*) AS n FROM entries WHERE deleted = 0'),
         sos: await count('SELECT COUNT(*) AS n FROM sos_events'),
         receipts: await count('SELECT COUNT(*) AS n FROM receipts'),
+        visitors: await count('SELECT COUNT(*) AS n FROM visitors'),
+        visitorsToday: await count('SELECT COUNT(*) AS n FROM visitors WHERE last_seen_at >= ?', [todayStartIso]),
       };
     },
     async latestRiders(limit = 50) {
