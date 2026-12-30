@@ -18,6 +18,7 @@ import { openChat, closeChat, sendChat, micChat, newChat } from './chat.js';
 import {
   ensureVeloceAgent,
   isVeloceAgentActive,
+  getVeloceAgentState,
   sendVeloceAgentContext,
   sendVeloceAgentText,
   interruptVeloceAgent,
@@ -304,6 +305,7 @@ function startFeatureShowcase() {
 
 // ---------- Global ElevenLabs Agent (runs from sign-in onwards, Sarvam fallback) ----------
 let agentStartedFromUser = false;
+let agentConnecting = false;
 async function handleAgentToolCall(name, params = {}) {
   const tool = String(name || '').trim().toLowerCase();
   if (tool === 'log_entry') {
@@ -363,20 +365,122 @@ async function handleAgentToolCall(name, params = {}) {
     openSettingsMenu();
     return { ok: true };
   }
+  if (tool === 'set_language') {
+    const raw = String(params.language || params.lang || '').trim();
+    const code = LANGS[raw] ? raw : (LANG_WORDS.find(([, re]) => re.test(raw))?.[0] || null);
+    if (!code) return { ok: false, error: 'unsupported_language' };
+    if (!$('profile')?.classList.contains('active')) startProfile({ ...hm.s, lang: code });
+    pf.step = 0;
+    chooseLang(code, true, true);
+    return { ok: true, language: LANGS[code], code, nextStep: 'name' };
+  }
+  if (tool === 'set_name') {
+    const name = cleanName(String(params.name || ''));
+    if (!name) return { ok: false, error: 'invalid_name' };
+    pf.name = name;
+    sendCheckin({ name, lang: pf.lang, source: 'name' });
+    if ($('profile')?.classList.contains('active')) {
+      pf.step = 1;
+      fill(name);
+      pfLastAgentStep = Date.now();
+      pf.step = 2;
+      renderStep(true);
+    }
+    return { ok: true, name, nextStep: 'age' };
+  }
+  if (tool === 'set_age') {
+    const age = extractAge(String(params.age ?? ''));
+    if (!age) return { ok: false, error: 'invalid_age' };
+    pf.age = String(age);
+    if ($('profile')?.classList.contains('active')) {
+      pf.step = 2;
+      fill(String(age));
+      await finishProfile();
+    }
+    return { ok: true, age, done: true };
+  }
   return { ok: false, error: `unknown_tool:${tool}` };
+}
+
+let pfLastAgentStep = 0;
+const PF_STEP_PROMPT = {
+  lang: 'Rider is on PROFILE SETUP step 1 (LANGUAGE). Ask briefly which language they prefer (English, Hindi, Malayalam, Tamil, Telugu, Kannada, Marathi, Bengali, Gujarati, or Punjabi). Wait for their answer — do not talk over them.',
+  name: 'Rider is on PROFILE SETUP step 2 (NAME). Ask briefly for their name and wait.',
+  age: 'Rider is on PROFILE SETUP step 3 (AGE). Ask briefly for their age (15 to 80) and wait.',
+};
+function syncProfileContextToAgent() {
+  if (!isVeloceAgentActive() || !$('profile')?.classList.contains('active')) return;
+  const key = STEPS[pf.step];
+  const msg = PF_STEP_PROMPT[key];
+  if (msg) sendVeloceAgentContext(`Selected language so far: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). ${msg}`);
+}
+function handleAgentProfileTranscript(text) {
+  if (!$('profile')?.classList.contains('active')) return false;
+  if (Date.now() - pfLastAgentStep < 700) return true; // avoid double-advancing on back-to-back final events
+  const t = String(text || '').trim();
+  if (!t) return false;
+  const key = STEPS[pf.step];
+  if (key === 'lang') {
+    const hit = LANG_WORDS.find(([, re]) => re.test(t));
+    if (!hit) return false;
+    pfLastAgentStep = Date.now();
+    chooseLang(hit[0], true, true);
+    return true;
+  }
+  if (key === 'name') {
+    // Ignore obvious filler/acknowledgements so we never save "hello" or "yes" as the rider's name
+    if (/^(hi|hello|hey|yes|yeah|ok|okay|haan|ha|namaste|vanakkam|namaskaram|start|next)$/i.test(t)) return false;
+    const name = cleanName(t);
+    if (!name || name.length < 2) return false;
+    pfLastAgentStep = Date.now();
+    fill(name);
+    pf.name = name;
+    sendCheckin({ name, lang: pf.lang, source: 'name' });
+    setTimeout(() => {
+      if ($('profile')?.classList.contains('active') && STEPS[pf.step] === 'name') {
+        pf.step = 2;
+        renderStep(true);
+      }
+    }, 350);
+    return true;
+  }
+  if (key === 'age') {
+    const age = extractAge(t);
+    if (!age) return false;
+    pfLastAgentStep = Date.now();
+    fill(String(age));
+    pf.age = String(age);
+    setTimeout(() => {
+      if ($('profile')?.classList.contains('active') && STEPS[pf.step] === 'age') {
+        finishProfile();
+      }
+    }, 350);
+    return true;
+  }
+  return false;
 }
 
 function startGlobalAgent(contextNote = '') {
   agentStartedFromUser = true;
+  agentConnecting = true;
   ensureVeloceAgent({
     onTranscript: (text) => {
       if ($('hm-heard')) $('hm-heard').textContent = `“${text}”`;
-      if ($('pf-status') && $('profile')?.classList.contains('active')) $('pf-status').textContent = `“${text}”`;
+      if ($('pf-status') && $('profile')?.classList.contains('active')) {
+        $('pf-status').textContent = `“${text}”`;
+        handleAgentProfileTranscript(text);
+      }
     },
     onAgentText: (text) => {
       if ($('hm-state') && $('home')?.classList.contains('active')) $('hm-state').textContent = String(text || '').slice(0, 120);
     },
     onState: (state) => {
+      if ($('profile')?.classList.contains('active')) {
+        const orb = $('pf-mic');
+        if (state === 'listening') { orb?.classList.add('listening'); setStatus(ui(4)); }
+        else if (state === 'speaking') { orb?.classList.remove('listening'); }
+        else if (state === 'closed' || state === 'error') { orb?.classList.remove('listening'); }
+      }
       if ($('hm-state')) {
         if (state === 'listening') $('hm-state').textContent = hT(7);
         else if (state === 'connecting') $('hm-state').textContent = 'Connecting Veloce…';
@@ -388,6 +492,7 @@ function startGlobalAgent(contextNote = '') {
       } else if (state === 'listening') {
         // Avoid double mic capture when ElevenLabs Agent owns the live loop
         stopDashboardVoice();
+        try { stopListening(); } catch { }
       }
     },
     onError: () => {
@@ -395,8 +500,16 @@ function startGlobalAgent(contextNote = '') {
     },
     onToolCall: handleAgentToolCall,
   }).then((sess) => {
-    if (!sess) return;
+    agentConnecting = false;
+    if (!sess) {
+      // No ElevenLabs Agent available: let the built-in voice ask the active profile step
+      if ($('profile')?.classList.contains('active') && !pf.busy && speakingNow === 0) {
+        ask(qText(STEPS[pf.step])[0]);
+      }
+      return;
+    }
     stopDashboardVoice();
+    try { stopListening(); } catch { }
     const parts = [
       `Language: ${pf.lang || 'en-IN'}`,
       hm.s?.name ? `Rider name: ${hm.s.name}` : 'Rider is setting up profile / signing in',
@@ -404,7 +517,13 @@ function startGlobalAgent(contextNote = '') {
       contextNote,
     ].filter(Boolean);
     if (parts.length) sendVeloceAgentContext(parts.join('. '));
-  }).catch(() => {});
+    syncProfileContextToAgent();
+  }).catch(() => {
+    agentConnecting = false;
+    if ($('profile')?.classList.contains('active') && !pf.busy && speakingNow === 0) {
+      ask(qText(STEPS[pf.step])[0]);
+    }
+  });
 }
 
 // ---------- STEP 1 -> 2: logo lifts, panel slides up with the start options ----------
@@ -412,7 +531,8 @@ $('start').addEventListener('click', () => {
   $('opening').classList.add('stage2');
   $('panel').setAttribute('aria-hidden', 'false');
   startFeatureShowcase();
-  startGlobalAgent('User is on the sign-in / welcome options screen.');
+  // Don't start the agent on the welcome screen — wait until the user picks New User or Demo
+  // so it doesn't greet twice or interrupt the first profile question.
 });
 
 $('start-new-user').addEventListener('click', () => {
@@ -493,7 +613,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=64').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=66').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -598,12 +718,27 @@ function renderStep(askAloud = true) {
 
 function setStatus(t) { if ($('pf-status')) $('pf-status').textContent = t; }
 
-// Speak the question, then listen once for the answer.
+// True whenever the ElevenLabs Agent either is active OR is actively connecting (prevents double greetings)
+const agentOwnsVoice = () => isVeloceAgentActive() || agentConnecting || (agentStartedFromUser && getVeloceAgentState() === 'connecting');
+
+// Speak the question, then listen once for the answer (unless the live ElevenLabs Agent already owns voice).
 async function ask(question) {
+  if (agentOwnsVoice()) {
+    try { stopListening(); } catch { }
+    $('pf-mic')?.classList.add('listening');
+    setStatus(ui(4));
+    syncProfileContextToAgent();
+    return;
+  }
   const orb = $('pf-mic');
   orb?.classList.add('listening');
   setStatus(ui(4));
   await talk(question, speakLang());
+  if (agentOwnsVoice()) {
+    // Agent finished connecting while we were speaking: hand control over without opening a 2nd mic
+    syncProfileContextToAgent();
+    return;
+  }
   listenForAnswer();
 }
 // Speak in the chosen language (the language question itself is in English).
@@ -612,6 +747,13 @@ const speakLang = () => (STEPS[pf.step] === 'lang' ? 'en-IN' : pf.lang);
 const listenLang = () => (STEPS[pf.step] === 'lang' ? 'hi-IN' : pf.lang);
 
 async function listenForAnswer() {
+  if (agentOwnsVoice()) {
+    // Agent already owns the microphone — don't open a second browser recognizer that conflicts
+    $('pf-mic')?.classList.add('listening');
+    setStatus(ui(4));
+    syncProfileContextToAgent();
+    return;
+  }
   if (pf.busy) return;
   interruptSpeech();
   pf.busy = true;
@@ -672,10 +814,13 @@ async function confirmAndNext(line) {
   next();
 }
 
-function chooseLang(code, spoken = false) {
-  interruptSpeech();
+function chooseLang(code, spoken = false, fromAgent = false) {
+  if (!fromAgent) interruptSpeech();
   pf.lang = code;
   document.querySelectorAll('.lang').forEach((b) => b.classList.toggle('on', b.dataset.lang === code));
+  if (isVeloceAgentActive()) {
+    sendVeloceAgentContext(`Language selected: ${LANGS[code] || code} (${code}). Switch to speaking ${LANGS[code] || code} now.`);
+  }
   next();
 }
 document.querySelectorAll('.lang').forEach((b) => b.addEventListener('click', () => { chooseLang(b.dataset.lang, false); }));
@@ -755,6 +900,10 @@ async function finishProfile() {
     card.append(row);
   });
   show('profile-done');
+  if (agentOwnsVoice()) {
+    sendVeloceAgentContext(`Profile setup complete! Name: ${pf.name}, Age: ${pf.age}, Language: ${LANGS[pf.lang] || pf.lang}. Congratulate them briefly in ${LANGS[pf.lang] || pf.lang}.`);
+    return;
+  }
   await talk(`${ui(6)}, ${pf.name}`, pf.lang);
 }
 $('done-edit').addEventListener('click', () => { interruptSpeech(); pf.step = 0; show('profile'); renderStep(true); });
@@ -2366,9 +2515,14 @@ function renderHero() {
   renderMenu();
   if (!hm.greeted) {
     hm.greeted = true;
+    if (agentOwnsVoice()) {
+      sendVeloceAgentContext(`Rider ${name || ''} is now on the Home screen. Language: ${LANGS[pf.lang] || pf.lang}. Wait for their command or ask briefly how to help.`);
+      return;
+    }
     setTimeout(async () => {
+      if (agentOwnsVoice()) return;
       await talk(`${hello} ${name}. ${welcome}. ${wT(0)}`, pf.lang);
-      if ($('home').classList.contains('active') && !hm.mode) orbListen('menu', { quiet: true });
+      if ($('home').classList.contains('active') && !hm.mode && !agentOwnsVoice()) orbListen('menu', { quiet: true });
     }, 350);
   }
 }
