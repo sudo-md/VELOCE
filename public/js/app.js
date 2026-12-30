@@ -438,7 +438,6 @@ function handleAgentHomeTranscript(text) {
     lastAgentHomeAt = Date.now();
     hm.mode = null;
     if ($('hm-route-card')) $('hm-route-card').hidden = true;
-    sendVeloceAgentContext(`Rider chose destination: ${place}. Confirm warmly in ${LANGS[pf.lang] || pf.lang} that we are starting the ride to ${place} now.`);
     startRide(place);
     return true;
   }
@@ -449,7 +448,6 @@ function handleAgentHomeTranscript(text) {
     lastAgentHomeAt = Date.now();
     const inlinePlace = extractPlaceFromRidePhrase(t);
     if (inlinePlace) {
-      sendVeloceAgentContext(`Rider wants to ride to ${inlinePlace}. Confirm warmly in ${LANGS[pf.lang] || pf.lang} that we are starting the ride to ${inlinePlace} now.`);
       startRide(inlinePlace);
       return true;
     }
@@ -697,7 +695,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=68').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=69').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -1836,12 +1834,16 @@ async function startHome() {
 
   wireRouteVoice();
   // Activate the ElevenLabs Agent cleanly on Home (after guided Profile Setup finishes!)
-  // so it talks naturally in the rider's language while still triggering real app actions.
+  // Wait briefly so the Home UI finishes painting before WebSocket + mic setup runs.
   const homeCtx = `User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Today's earnings: ₹${hm.today?.earnings || 0}. Keep replies to 1 short sentence. If the rider asks to start a ride (e.g. "nammake oru ride poyal"), say yes warmly in their language and ask where they want to go. When they give a place, confirm briefly that the ride is starting.`;
   if (isVeloceAgentActive()) {
     sendVeloceAgentContext(homeCtx);
-  } else {
-    startGlobalAgent(homeCtx);
+  } else if (!agentConnecting) {
+    setTimeout(() => {
+      if ($('home')?.classList.contains('active') && !document.querySelector('.rm-screen')) {
+        startGlobalAgent(homeCtx);
+      }
+    }, 300);
   }
 }
 
@@ -3303,10 +3305,14 @@ async function startDeliveryRide(d) {
   });
 }
 function startRideMode(place, { onEnd } = {}) {
+  // Always release the ElevenLabs Agent mic & WebSocket before Ride Mode opens its own GPS + voice nav mic
+  stopVeloceAgent();
+  agentConnecting = false;
+  agentStartedFromUser = false;
   stopDashboardVoice();
   openRideMode({
     lang: pf.lang, place, talk, el, btn, appRoot: $('app'), interrupt: interruptSpeech, interruptSpeech,
-    onEnd: onEnd || (() => { finishJob('ride'); startDashboardVoice(); }),
+    onEnd: onEnd || (() => { finishJob('ride'); if ($('home')?.classList.contains('active')) startDashboardVoice(); }),
     onSos: () => startSosCountdown(),
     onCancelSos: () => $('sos-cancel').click(),
     sosActive: () => !$('sos-over').hidden,
