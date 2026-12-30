@@ -15,6 +15,13 @@ import { openIncomeStatsView } from './income.js';
 import { openChaiPoint, chaiPointLabel } from './chaipoint.js';
 import { startDemo, endDemo } from './demo.js';
 import { openChat, closeChat, sendChat, micChat, newChat } from './chat.js';
+import {
+  ensureVeloceAgent,
+  isVeloceAgentActive,
+  sendVeloceAgentContext,
+  sendVeloceAgentText,
+  interruptVeloceAgent,
+} from './elevenlabs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -201,6 +208,7 @@ const liveRecs = new Set();
 });
 let talkSeq = 0; // a newer talk() or an interrupt makes older ones stop (no overlapping voices)
 function stopActiveAudio() {
+  try { interruptVeloceAgent(); } catch { }
   try { if (onlineSayCancel) onlineSayCancel(); } catch { }
   try { window.speechSynthesis?.cancel(); } catch { }
   try { if (voiceAudio) { voiceAudio.pause(); voiceAudio.currentTime = 0; } } catch { }
@@ -229,19 +237,21 @@ async function talk(text, lang) {
   try {
     const cfg = await getVoiceConfig();
     if (mine !== talkSeq) return;
-    // Server TTS first when ElevenLabs or Sarvam is configured
+    // Server TTS first when online (natural ElevenLabs -> Sarvam backup; avoids robotic phone TTS)
     if ((cfg.elevenlabs || cfg.sarvam) && navigator.onLine !== false) {
-      if (cfg.elevenlabs) {
-        try { await speak(clean, { lang }); voiceInfo.engine = 'server voice'; return; } catch (e) { if (e?.code === 'aborted' || mine !== talkSeq) return; }
+      try {
+        await speak(clean, { lang });
+        voiceInfo.engine = cfg.elevenlabs ? 'ElevenLabs' : 'Sarvam';
+        return;
+      } catch (e) {
+        if (e?.code === 'aborted' || mine !== talkSeq) return;
       }
     }
-    // Phone voice next (instant, free); Sarvam voice only when this phone has no voice for the language
+    // Phone voice / online voice only when offline or server voice fails
     if (mine !== talkSeq) return;
-    if (await deviceSpeak(clean, lang)) { voiceInfo.engine = 'phone voice'; return; }
-    if (mine !== talkSeq) return; // something newer is on screen: don't speak this late
-    if (cfg.sarvam && !cfg.elevenlabs) {
+    if (await deviceSpeak(clean, lang, mine)) {
       if (mine !== talkSeq) return;
-      try { await speak(clean, { lang }); voiceInfo.engine = 'Sarvam'; return; } catch (e) { if (e?.code === 'aborted' || mine !== talkSeq) return; }
+      voiceInfo.engine = 'phone voice'; return;
     }
     if (mine === talkSeq && navigator.onLine !== false) { voiceInfo.engine = 'online voice'; await onlineSay(clean, lang); }
   } catch { /* the words are on screen */ } finally {
@@ -292,15 +302,122 @@ function startFeatureShowcase() {
   featureTimer = setInterval(() => showFeature((featureIndex + 1) % featureCards.length), 3800);
 }
 
+// ---------- Global ElevenLabs Agent (runs from sign-in onwards, Sarvam fallback) ----------
+let agentStartedFromUser = false;
+async function handleAgentToolCall(name, params = {}) {
+  const tool = String(name || '').trim().toLowerCase();
+  if (tool === 'log_entry') {
+    const type = params.type === 'expense' ? 'expense' : 'earning';
+    const amount = Number(params.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'invalid_amount' };
+    await addEntry({
+      type,
+      amount,
+      platform: params.platform || null,
+      category: params.category || (type === 'earning' ? 'order' : 'other'),
+      text: `agent:${tool}`,
+    });
+    syncNow();
+    await refreshToday();
+    refreshWeek();
+    return { ok: true, type, amount, todayEarnings: hm.today?.earnings || 0, todayNet: hm.today?.net || 0 };
+  }
+  if (tool === 'get_today_summary') {
+    await refreshToday();
+    const t = hm.today || { earnings: 0, expenses: 0, net: 0, trips: 0 };
+    return { ok: true, earnings: t.earnings, expenses: t.expenses, net: t.net, trips: t.trips };
+  }
+  if (tool === 'find_nearby') {
+    const kind = String(params.kind || 'fuel').toLowerCase();
+    askNearby({ type: 'place', kind });
+    return { ok: true, searching: kind };
+  }
+  if (tool === 'check_order_profit') {
+    const pay = Number(params.pay);
+    const dist = Number(params.distance_km ?? params.distance);
+    const pickup = Number(params.pickup_km ?? params.pickup ?? 0);
+    if (!Number.isFinite(pay) || !Number.isFinite(dist)) return { ok: false, error: 'invalid_order' };
+    const r = checkOrder({ pay, distance: dist, pickup }, riderCosts());
+    showCheck(r, pf.lang, { panel, el });
+    return { ok: true, ...r };
+  }
+  if (tool === 'start_ride') {
+    const dest = String(params.destination || '').trim();
+    if (!dest) return { ok: false, error: 'missing_destination' };
+    startRide(dest);
+    return { ok: true, destination: dest };
+  }
+  if (tool === 'end_ride') {
+    finishJob('ride');
+    return { ok: true };
+  }
+  if (tool === 'trigger_sos') {
+    startSosCountdown();
+    return { ok: true };
+  }
+  if (tool === 'open_past_deliveries') {
+    openPast();
+    return { ok: true };
+  }
+  if (tool === 'open_settings') {
+    openSettingsMenu();
+    return { ok: true };
+  }
+  return { ok: false, error: `unknown_tool:${tool}` };
+}
+
+function startGlobalAgent(contextNote = '') {
+  agentStartedFromUser = true;
+  ensureVeloceAgent({
+    onTranscript: (text) => {
+      if ($('hm-heard')) $('hm-heard').textContent = `“${text}”`;
+      if ($('pf-status') && $('profile')?.classList.contains('active')) $('pf-status').textContent = `“${text}”`;
+    },
+    onAgentText: (text) => {
+      if ($('hm-state') && $('home')?.classList.contains('active')) $('hm-state').textContent = String(text || '').slice(0, 120);
+    },
+    onState: (state) => {
+      if ($('hm-state')) {
+        if (state === 'listening') $('hm-state').textContent = hT(7);
+        else if (state === 'connecting') $('hm-state').textContent = 'Connecting Veloce…';
+        else if (state === 'closed' || state === 'error') $('hm-state').textContent = '';
+      }
+      if (state === 'error') {
+        // Silent fallback: resume existing Sarvam/browser dashboard voice if home is active
+        if ($('home')?.classList.contains('active')) startDashboardVoice();
+      } else if (state === 'listening') {
+        // Avoid double mic capture when ElevenLabs Agent owns the live loop
+        stopDashboardVoice();
+      }
+    },
+    onError: () => {
+      if ($('home')?.classList.contains('active')) startDashboardVoice();
+    },
+    onToolCall: handleAgentToolCall,
+  }).then((sess) => {
+    if (!sess) return;
+    stopDashboardVoice();
+    const parts = [
+      `Language: ${pf.lang || 'en-IN'}`,
+      hm.s?.name ? `Rider name: ${hm.s.name}` : 'Rider is setting up profile / signing in',
+      hm.s?.ride?.to ? `Active destination: ${hm.s.ride.to}` : '',
+      contextNote,
+    ].filter(Boolean);
+    if (parts.length) sendVeloceAgentContext(parts.join('. '));
+  }).catch(() => {});
+}
+
 // ---------- STEP 1 -> 2: logo lifts, panel slides up with the start options ----------
 $('start').addEventListener('click', () => {
   $('opening').classList.add('stage2');
   $('panel').setAttribute('aria-hidden', 'false');
   startFeatureShowcase();
+  startGlobalAgent('User is on the sign-in / welcome options screen.');
 });
 
 $('start-new-user').addEventListener('click', () => {
   clearInterval(featureTimer);
+  startGlobalAgent('User started profile setup as a new rider.');
   startProfile();
 });
 
@@ -309,6 +426,7 @@ $('try-demo').addEventListener('click', async () => {
   if (b.disabled) return;
   b.disabled = true;
   try {
+    startGlobalAgent('User chose Try demo mode.');
     // Use the visitor's area for the sample deliveries if location comes quickly
     const here = await Promise.race([getPosition().catch(() => null), new Promise((r) => { setTimeout(() => r(null), 2500); })]);
     if (!(await startDemo({ here }))) { toast('This device already has rider data. The demo cannot replace it.'); return; }
@@ -1434,7 +1552,11 @@ async function startHome() {
   initLiveStatus();
 
   wireRouteVoice();
-  startDashboardVoice();
+  if (agentStartedFromUser && isVeloceAgentActive()) {
+    sendVeloceAgentContext(`User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${pf.lang}. Today's earnings: ₹${hm.today?.earnings || 0}.`);
+  } else {
+    startDashboardVoice();
+  }
 }
 
 // ---------- 1. Revenue ----------
@@ -2518,7 +2640,9 @@ const aTthinking = () => ({ 'hi-IN': 'सोच रहे हैं…', 'mr-IN'
 
 function openVeloceChat() {
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+  if (agentStartedFromUser) startGlobalAgent('User opened Veloce Chat.');
   openChat({ lang: pf.lang, talk, listen, context: {}, onCommand: async (text) => {
+    if (isVeloceAgentActive() && sendVeloceAgentText(text)) return true;
     const t = String(text).toLowerCase();
     if (/(earnings|income|kamai|कमाई)/i.test(t)) { await talk(`Today's earnings are ${inr(hm.today?.earnings || 0)}.`, pf.lang); return true; }
     if (/(pending deliveries|deliveries|डिलीवरी|ऑर्डर)/i.test(t)) { await talk(getDeliveries().length ? `You have ${getDeliveries().length} pending deliveries.` : 'There are no pending deliveries.', pf.lang); return true; }
