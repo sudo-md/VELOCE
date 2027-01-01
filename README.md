@@ -1,112 +1,99 @@
-# Veloce 2
+# Veloce
 
-> First built in Nov 2026 by Vice City Compilers. Extended for Craftathon (OSEN) from 25 Dec 2026; new work is listed below.
+**Voice-first companion for delivery and bike-taxi riders** · 10 Indian languages · Offline-ready PWA  
+Built by **Team BOL NA BHAI**.
 
-## New in Veloce 2
+<p align="center">
+  <img src="docs/screenshots/home-dashboard.png" alt="Veloce Home Dashboard" width="280" />
+</p>
 
-**Built during Craftathon (from 25 Dec 2026)**
+## Features
 
-- Chai Point: a voice community for riders, with road alerts, tips, shift moods and Rider Radio, in 10 languages. Notes are translated into each rider's language; its live roster shows profile first names and the online count, plus nearby and same-route counts, without returning member IDs or locations (Swadhiga).
-- Anonymous Chai Point notes carry no location.
-- Try demo: one tap opens the app with made-up data, no OTP. It never syncs and has no emergency contacts.
-- Faster voice: replies start playing while Sarvam is still making them, repeated phrases play at once, and phones without a voice for the language no longer wait before each reply.
-- New home screen: a speedometer half-circle with today's earnings in the middle, and a toolbar with a big voice button. SOS is one tap at the top.
-- Past deliveries: every finished trip with date, time, place and money earned, for 7 days, 30 days or all. It works offline and opens by voice ("past deliveries") in 10 languages. The place name stays on the phone.
+### 1. Order screenshots → Delivery list
+Upload order screenshots from any delivery app. Veloce reads the customer details on-device and adds them straight into your sorted pending delivery list.
 
-**Done just before the event (24 Dec 2026)**
+| Sample order 1 | Sample order 2 | Delivery list |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/sample-order-1.png" alt="Sample order screenshot 1" width="220" /> | <img src="docs/screenshots/sample-order-2.png" alt="Sample order screenshot 2" width="220" /> | <img src="docs/screenshots/deliveries-list.png" alt="Customers extracted into delivery list" width="220" /> |
 
-- 24 Dec 2026: new black and brown pencil-sketch look on every screen (`public/css/veloce2.css`), sketched delivery-rider opening screen, voice button and street backdrop (own artwork, rendered from code).
-- Docker now passes every optional setting through.
-- Leaving `ASK_DAILY_LIMIT` blank now uses the default of 300 (it used to turn ask-anything off).
-- Settings no longer shows "+91" twice.
+### 2. Route map & turn-by-turn voice guidance
+Set a destination or open pending deliveries to view the road route, distance, time, and eyes-free voice navigation — with one tap to open in Google Maps.
 
-Voice-first PWA for Indian gig delivery and bike-taxi riders. It works offline: the phone's IndexedDB is
-the source of truth, and the server keeps a synced copy so a rider's data survives a lost or new phone.
+| Ride mode & voice nav | Pending deliveries map |
+| :---: | :---: |
+| <img src="docs/screenshots/route-map-nav.png" alt="Ride mode route map and voice navigation" width="260" /> | <img src="docs/screenshots/pending-deliveries-map.png" alt="Pending deliveries route map" width="260" /> |
+
+### 3. Voice & quick earnings tracking
+Say or enter the amount earned after a delivery. Today's net earnings and completed trip counts update immediately on the home dashboard.
+
+| Enter or say earnings | Updated home dashboard |
+| :---: | :---: |
+| <img src="docs/screenshots/earnings-entry.png" alt="Enter or say earnings amount" width="260" /> | <img src="docs/screenshots/earnings-updated.png" alt="Updated net earnings on home dashboard" width="260" /> |
+
+### 4. Chai Point rider community
+Share road alerts, tips, and shift moods across 10 languages (with automatic translation and anonymous posting) and listen to City Radio voice notes.
+
+| Rider feed & mood glass | Shared road alert |
+| :---: | :---: |
+| <img src="docs/screenshots/chai-point-feed.png" alt="Chai Point feed and mood glass" width="260" /> | <img src="docs/screenshots/chai-point-post.png" alt="Chai Point road alert posted" width="260" /> |
+
+### 5. Income receipt
+Generate and share a 7-day or 30-day income statement showing trips, earned, spent, and net profit per day.
+
+| 7-day statement | 30-day statement |
+| :---: | :---: |
+| <img src="docs/screenshots/income-receipt-7d.png" alt="7-day income receipt" width="260" /> | <img src="docs/screenshots/income-receipt-30d.png" alt="30-day income receipt" width="260" /> |
+
+### 6. Nearby places & emergency help
+Ask by voice for a nearby hospital or petrol pump. Results show on the map with distance and directions, plus one-tap **108 Ambulance** and **112 Emergency** buttons for hospitals.
+
+| Nearby hospitals (108 / 112) | Nearby petrol pumps |
+| :---: | :---: |
+| <img src="docs/screenshots/nearby-hospital.png" alt="Nearby hospitals with emergency buttons" width="260" /> | <img src="docs/screenshots/nearby-fuel.png" alt="Nearby petrol pumps on map" width="260" /> |
+
+### 7. Past deliveries & income statistics
+Review every completed trip filtered by 7 days, 30 days, or all time, and inspect daily, weekly, and monthly revenue broken down by platform and net profit after fuel.
+
+| Past deliveries | Income chart | Platform breakdown |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/past-deliveries.png" alt="Past deliveries list" width="220" /> | <img src="docs/screenshots/income-stats-chart.png" alt="Income statistics chart" width="220" /> | <img src="docs/screenshots/income-stats-breakdown.png" alt="Income breakdown by platform" width="220" /> |
 
 ## Run locally
 
 ```sh
 npm install
 npm start            # http://localhost:3000
-npm test             # node --test, against a throwaway SQLite database
+npm test             # node --test
 ```
 
-Or with Docker, no `.env` and no keys needed:
+Or with Docker:
 
 ```sh
 docker compose up --build
 curl http://localhost:3000/api/health   # {"ok":true,"db":"sqlite"}
 ```
 
-Copy `.env.example` to `.env` to turn things on. Every value is optional:
+## Configuration
 
-| Variable | Set | Not set |
-| --- | --- | --- |
-| `SARVAM_API_KEY` | Sarvam speech and `/api/ask` | browser voice, `/api/ask` returns `no_key` |
-| `ASK_DAILY_LIMIT` | Sarvam asks per IST day (default 300) | |
-| `SARVAM_STT_MODEL` | speech-to-text model for `/api/stt` (default: Sarvam's) | |
-| `SARVAM_CHAT_MODEL` | chat model for `/api/ask` (default `sarvam-105b`) | |
-| `SMS_API_KEY` | Fast2SMS OTP and SOS texts | demo OTP (code shown on screen), SOS logged but not texted |
-| `DATABASE_URL` | Postgres (Supabase) | SQLite at `DATA_DIR/veloce.db` |
-| `ADMIN_TOKEN` | `/admin` page | `/admin` returns 404 |
-| `DATA_DIR` | SQLite folder (default `./data`) | |
-| `OTP_SECRET` | key for OTP code hashes | random per process (restart drops pending codes) |
+Copy `.env.example` to `.env`. All values are optional:
 
-The browser never talks to the database. Never commit `.env` or `data/`.
+| Variable | Purpose |
+| --- | --- |
+| `ELEVENLABS_API_KEY` | ElevenLabs TTS & voice agent |
+| `SARVAM_API_KEY` | Sarvam speech & `/api/ask` |
+| `GOOGLE_MAPS_BROWSER_KEY` | Google Maps JavaScript API in the browser |
+| `GOOGLE_ROUTES_KEY` | Server-side Routes, Places & Geocoding proxy |
+| `SMS_API_KEY` | Fast2SMS OTP & SOS alerts (demo OTP if unset) |
+| `DATABASE_URL` | Postgres (Supabase); defaults to SQLite in `DATA_DIR` |
+| `ADMIN_TOKEN` | Protects `/admin` (404 if unset) |
+| `DATA_DIR` | SQLite folder (default `./data`) |
+| `OTP_SECRET` | Secret for hashing OTP codes |
 
-## API
-
-All `/api` errors are JSON `{error}`. Data routes need `Authorization: Bearer <token>` (else 401).
-
-| Method | Path | Body / query | Returns |
-| --- | --- | --- | --- |
-| GET | `/api/health` | | `{ok, db}` |
-| GET | `/api/config` | | `{sarvam}` |
-| POST | `/api/tts` | `{text, lang}` | audio/wav |
-| POST | `/api/stt?lang=hi-IN` | raw recording (audio/webm, mp4, ogg, wav), max 4 MB | `{transcript, lang}` |
-| POST | `/api/ask` | `{q, lang, ctx:{lat, lng, dest, destLat, destLng}}`, no login | `{ok, type, kind, query, near, place, radius_km, reply}` or `{ok:false, reason}` (always HTTP 200) |
-| POST | `/api/otp/send` | `{phone:"+91XXXXXXXXXX"}` | `{ok}` or `{ok, demo, code}` |
-| POST | `/api/otp/verify` | `{phone, code}` | `{ok, token, profile}` |
-| GET / PUT | `/api/profile` | `{name, age, lang, vehicleNo, insurance, contacts}` | `{ok, profile}` |
-| POST | `/api/entries/sync` | `{entries:[...], since?}` (max 500) | `{ok, serverTime, changes, accepted, rejected}` |
-| GET | `/api/summary?days=7` | 1 to 90 days | `{from, to, days:[...], total}` |
-| POST | `/api/receipt` | `{days}` | `{ok, id, url:"/r/<id>"}` |
-| GET | `/r/:id` | | public "Verified by Veloce" page |
-| POST | `/api/sos` | `{lat, lng}` | `{ok, sent}` or `{ok, sent:false, reason}` |
-| DELETE | `/api/session` | | sign out this token |
-| DELETE | `/api/account` | | delete the rider and all their data |
-| GET | `/admin` | `Bearer` or `?key=` = `ADMIN_TOKEN` | stats and latest 50 riders (masked phones) |
-
-OTP rules: 6 digits, 5 minute expiry, 5 wrong tries, resend after 30 s, 5 sends per phone per hour,
-20 sends per IP per 10 minutes. Only hashes of codes and tokens are stored. Sessions last 90 days.
-
-`/api/ask` reasons: `no_key`, `limit` (ASK_DAILY_LIMIT reached, resets at midnight IST), `busy` (15 per IP per
-minute, or Sarvam rate limit), `bad_input`, `error` (Sarvam error, 8 s timeout, bad response). Usage (asks, tokens,
-failures) is stored per day in `ask_usage` and shown on `/admin` with an estimated rupee cost
-(input ₹10, output ₹25 per million tokens) against a ₹100 budget.
+Never commit `.env` or `data/`.
 
 ## Deploy (Supabase + Render)
 
-1. **Database.** In Supabase: Project Settings → Database → Connection string → **Transaction pooler**
-   (port 6543). It looks like
-   `postgresql://postgres.<project-ref>:<password>@aws-1-ap-northeast-2.pooler.supabase.com:6543/postgres`.
-   The server connects as the `postgres` role with SSL, so row-level security and a disabled Data API
-   don't get in its way. Tables are created on first start.
-2. **Web service.** On [render.com](https://render.com): New → Web Service → connect this GitHub repo.
-   - Runtime: **Docker** (uses the `Dockerfile`), instance type: **Free**
-   - Region: **Singapore** (closest to the Seoul database)
-   - Health check path: `/api/health`
-3. **Environment variables** (Render → Environment):
-   - `DATABASE_URL` = the pooler connection string from step 1
-   - `ADMIN_TOKEN` = a long random string (e.g. `openssl rand -hex 24`)
-   - `SMS_API_KEY` = Fast2SMS key (optional; without it OTP runs in demo mode)
-   - `SARVAM_API_KEY` = Sarvam key (optional)
-   - `OTP_SECRET` = a long random string (optional, keeps pending codes valid across restarts)
-
-   Render sets `PORT` and `RENDER` itself; `RENDER` makes the server trust its proxy for client IPs.
-4. Deploy, then open `https://<service>.onrender.com/api/health` → `{"ok":true,"db":"postgres"}`.
-   Admin: `https://<service>.onrender.com/admin?key=<ADMIN_TOKEN>`. Riders show up in Supabase's
-   Table Editor under `users`.
-
-The free instance sleeps after 15 minutes idle; the first request after that takes ~30 s. The app keeps
-working offline meanwhile and syncs when the server answers.
+1. **Database (Supabase):** Copy the **Transaction pooler** connection string (port `6543`) as `DATABASE_URL`. Tables are created automatically on first start.
+2. **Web service (Render):** Connect this repo using the **Docker** runtime with health check path `/api/health`.
+3. **Environment variables:** Add `DATABASE_URL`, `ADMIN_TOKEN`, and any optional API keys above.
+4. **Verify:** Open `https://<service>.onrender.com/api/health` → `{"ok":true,"db":"postgres"}`.
