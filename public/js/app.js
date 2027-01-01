@@ -345,7 +345,6 @@ async function handleAgentToolCall(name, params = {}) {
     if (/(home|dashboard|income|revenue|earning)/.test(target)) { startHome(); return { ok: true, screen: 'home' }; }
     if (/(past|history|deliver)/.test(target)) { openPast(); return { ok: true, screen: 'past' }; }
     if (/(setting|menu|profile|account)/.test(target)) { openSettingsMenu(); return { ok: true, screen: 'settings' }; }
-    if (/(chat|ask|assistant)/.test(target)) { openVeloceChat(); return { ok: true, screen: 'chat' }; }
     if (/(ride|map|nav)/.test(target)) {
       const dest = String(params.destination || hm.s?.ride?.to || '').trim();
       if (dest) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
@@ -2655,7 +2654,6 @@ async function orbListen(mode = 'menu', { quiet = false } = {}) {
 async function routeHeard(heard, { quiet = false } = {}) {
   const hasNumber = /\d/.test(heard);
   const intent = parseIntent(heard);
-  if (/open (chat|chatbot)|chatbot kholo|चैट\s*खोल/i.test(heard)) { openVeloceChat(); return; }
   if (intent === 'sos' || SOS_ANY_LANG.test(heard)) { startSosCountdown(); return; } // "bachao", "രക്ഷിക്കൂ"… in every language
   // A screenshot route is running: "call", "navigate", "done", "next" act on the current stop
   // "45 rupees, 6 km, pickup 1.5" -> is this order worth it?
@@ -2754,7 +2752,6 @@ document.querySelectorAll('#hm-opts [data-opt], #toolbar [data-opt]').forEach((b
   if (o === 'earn') openEarnings();
   if (o === 'del') openDeliveries();
   if (o === 'near') openNearbyMenu();
-  if (o === 'chat') { openVeloceChat(); return; }
   if (o === 'chai') openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
   if (o === 'settings') openSettingsMenu();
 }));
