@@ -1945,6 +1945,53 @@ body.dark-mode .inc-platform-pill {
   100% { box-shadow: 0 0 0 38px rgba(245, 158, 38, 0); }
 }
 
+.home-loading {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(5, 4, 4, 0.48);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.home-loading-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+.home-loading-logo {
+  display: block;
+  width: clamp(112px, 36vw, 164px);
+  height: auto;
+  filter: drop-shadow(0 0 22px rgba(245, 158, 38, 0.28));
+}
+.home-loading-track {
+  width: clamp(140px, 44vw, 200px);
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 225, 148, 0.22);
+}
+.home-loading-track span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--orange), var(--gold-hi));
+  animation: homeLoading 1.15s ease-in-out infinite;
+}
+@keyframes homeLoading {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(275%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-loading-track span { width: 100%; animation: none; }
+}
+
 .rm-chat { display: flex; gap: 8px; padding: 8px; }
 .rm-chat-input {
   flex: 1;
@@ -2253,3 +2300,85 @@ body.dark-mode .cp-note.kind-tip {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important;
 }
 .app.has-nav .toast2 { bottom: max(24px, env(safe-area-inset-bottom)); }
+
+/* ==========================================================================
+   Mockup Polish & Crisp White Light Mode
+   ========================================================================== */
+
+/* Dark Obsidian Amber mockup polish for 2x2 cards, SOS pill, and bottom nav */
+.hm-sostop {
+  background: linear-gradient(180deg, rgba(168, 52, 42, 0.92), rgba(92, 22, 18, 0.96)) !important;
+  border: 1px solid rgba(255, 165, 148, 0.32) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 8px 20px rgba(155, 32, 24, 0.35) !important;
+}
+
+.hd-grid .hd-card {
+  border-radius: 20px !important;
+  border: 1px solid rgba(255, 222, 178, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 26px rgba(0, 0, 0, 0.42) !important;
+}
+
+.nv {
+  border-radius: 24px 24px 0 0 !important;
+  border-top: 1px solid rgba(255, 222, 178, 0.14) !important;
+}
+.nv-b.on,
+.nv-b[aria-current="page"] {
+  color: var(--orange-hi) !important;
+}
+
+/* Light mode: crisp white canvas replacing obsidian black, keeping orange/gold accents */
+body.light-mode,
+html.light-mode,
+body.light-mode .app {
+  --bg-obsidian: #FFFFFF;
+  --bg-deep: #F8F9FB;
+  --bg-amber: #FFF1E2;
+  --bg-glow: #FFE2C2;
+  --white: #14110F;
+  --cream: #1F1915;
+  --muted: rgba(20, 17, 15, 0.62);
+  --muted-dim: rgba(20, 17, 15, 0.42);
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 248, 240, 0.92) 100%);
+  --glass-bg-strong: linear-gradient(165deg, #FFFFFF 0%, #F8F9FB 100%);
+  --glass-bg-soft: rgba(20, 17, 15, 0.04);
+  --glass-border: 1px solid rgba(20, 17, 15, 0.10);
+  --glass-border-hi: 1px solid rgba(235, 110, 20, 0.34);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 26px rgba(20, 17, 15, 0.08);
+  --gloss-black: linear-gradient(180deg, #FFFFFF 0%, #F4F5F7 100%);
+  --bg: #FFFFFF;
+  --ink: #14110F;
+  --ink0: #FFFFFF;
+  --ink1: #F8F9FB;
+  --ink2: #F0F2F5;
+  --ink3: #E6E8EC;
+  background: #FFFFFF !important;
+  color: #14110F !important;
+}
+
+body.light-mode .app {
+  background:
+    radial-gradient(110% 38% at 50% -4%, rgba(255, 178, 96, 0.28) 0%, rgba(255, 241, 226, 0.55) 35%, #FFFFFF 72%),
+    #FFFFFF !important;
+}
+
+body.light-mode .hd-grid .hd-card,
+body.light-mode .hm-panel,
+body.light-mode .nv,
+body.light-mode .hm-top-pill,
+body.light-mode .hm-live {
+  background: rgba(255, 255, 255, 0.94) !important;
+  color: #14110F !important;
+  border-color: rgba(20, 17, 15, 0.10) !important;
+  box-shadow: 0 8px 22px rgba(20, 17, 15, 0.07) !important;
+}
+
+body.light-mode .toast2 {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #14110F !important;
+  border-color: rgba(235, 110, 20, 0.35) !important;
+  box-shadow: 0 10px 28px rgba(20, 17, 15, 0.14) !important;
+}
