@@ -120,6 +120,7 @@ function getTheme() {
 function setTheme(theme, chosen = true) {
   const isDark = theme === 'dark';
   document.body.classList.toggle('dark-mode', isDark);
+  document.body.classList.toggle('light-mode', !isDark);
   if (chosen) {
     try { localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch { /* storage off */ }
     try { saveSettings({ theme }); } catch { }
@@ -533,7 +534,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=64').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=68').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -1627,6 +1628,7 @@ function wireRouteVoice() {
 let homeLoadSequence = 0;
 async function startHome() {
   const loadSequence = ++homeLoadSequence;
+  const loadingStartedAt = Date.now();
   const loading = $('home-loading');
   loading.hidden = false;
   try {
@@ -1667,6 +1669,8 @@ async function startHome() {
       startDashboardVoice();
     }
   } finally {
+    const remaining = 800 - (Date.now() - loadingStartedAt);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
     if (loadSequence === homeLoadSequence) loading.hidden = true;
   }
 }

@@ -2384,16 +2384,16 @@ body.light-mode .toast2 {
 }
 
 /* Exact Reference Mockup Alignment: 2x2 Cards, Active Trip, Financial Overview, Profit Banner */
-.hd-grid {
+#home .hd-grid {
   display: grid !important;
-  grid-template-columns: 1fr 1fr !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
   gap: 12px !important;
 }
-.hd-stack,
-.hd-col {
+#home .hd-stack,
+#home .hd-col {
   display: contents !important;
 }
-.hd-grid .hd-card {
+#home .hd-grid .hd-card {
   position: relative !important;
   display: flex !important;
   align-items: center !important;
@@ -2401,9 +2401,12 @@ body.light-mode .toast2 {
   padding: 14px 30px 14px 14px !important;
   min-height: 74px !important;
   border-radius: 20px !important;
+  background: var(--glass-bg) !important;
+  border: 1px solid rgba(255, 222, 178, 0.14) !important;
+  backdrop-filter: var(--glass-blur);
   text-align: left !important;
 }
-.hd-grid .hd-card::after {
+#home .hd-grid .hd-card::after {
   content: '›';
   position: absolute;
   right: 12px;
@@ -2461,8 +2464,15 @@ body.light-mode .toast2 {
   border: 1px solid rgba(255, 200, 128, 0.34) !important;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 224, 180, 0.28) !important;
 }
+.htn-fin-profit .htn-fin-info b {
+  color: #FFFFFF !important;
+}
+.htn-fin-profit .htn-fin-info small {
+  color: rgba(255, 241, 224, 0.82) !important;
+}
 .htn-fin-profit .htn-fin-ico {
   background: rgba(255, 255, 255, 0.14) !important;
+  color: #FFE194 !important;
   border-radius: 50% !important;
 }
 .htn-fin-profit .htn-fin-pill {
@@ -2471,7 +2481,16 @@ body.light-mode .toast2 {
   border-radius: 999px !important;
 }
 
-/* Light mode variants for Check Profit banner and Financial Overview */
+/* Light mode variants for cards, active trip, Check Profit banner and Financial Overview */
+body.light-mode #home .hd-grid .hd-card,
+body.light-mode .htn-active,
+body.light-mode .htn-sheet,
+body.light-mode .htn-finance {
+  background: rgba(255, 255, 255, 0.94) !important;
+  color: #14110F !important;
+  border: 1px solid rgba(20, 17, 15, 0.10) !important;
+  box-shadow: 0 8px 22px rgba(20, 17, 15, 0.07) !important;
+}
 body.light-mode .htn-fin-income {
   background:
     radial-gradient(85% 95% at 100% 100%, rgba(245, 154, 35, 0.16) 0%, transparent 65%),
@@ -2479,10 +2498,18 @@ body.light-mode .htn-fin-income {
   color: #14110F !important;
   border: 1px solid rgba(20, 17, 15, 0.10) !important;
 }
+body.light-mode .htn-fin-income .htn-fin-info b,
+body.light-mode .htn-fin-income b#htn-inc-amt,
+body.light-mode .hd-txt b {
+  color: #14110F !important;
+}
 body.light-mode .htn-fin-profit {
   background: linear-gradient(90deg, #F59A23 0%, #E07814 100%) !important;
   color: #FFFFFF !important;
   border: 1px solid rgba(255, 214, 150, 0.5) !important;
+}
+body.light-mode .htn-fin-profit .htn-fin-info b {
+  color: #FFFFFF !important;
 }
 body.light-mode .htn-fin-profit .htn-fin-info small {
   color: rgba(255, 255, 255, 0.88) !important;
