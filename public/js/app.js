@@ -619,9 +619,11 @@ function startGlobalAgent(contextNote = '') {
   }).then((sess) => {
     agentConnecting = false;
     if (!sess) {
-      // No ElevenLabs Agent available: let the built-in voice ask the active profile step
+      // No ElevenLabs Agent available: fall back to the built-in female voice assistant
       if ($('profile')?.classList.contains('active') && !pf.busy && speakingNow === 0) {
         ask(qText(STEPS[pf.step])[0]);
+      } else if ($('home')?.classList.contains('active') && !demoTourActive) {
+        runHomeVoice();
       }
       return;
     }
