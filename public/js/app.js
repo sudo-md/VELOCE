@@ -354,13 +354,13 @@ async function handleAgentToolCall(name, params = {}) {
     };
   }
   if (tool === 'open_chai_point' || tool === 'chai_point') {
-    openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
+    launchChaiPoint();
     return { ok: true, screen: 'chai' };
   }
   if (tool === 'navigate' || tool === 'open_screen' || tool === 'go_to') {
     const target = String(params.screen || params.target || params.page || '').trim().toLowerCase();
     if (/(chai|tea|break|radio|community)/.test(target)) {
-      openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
+      launchChaiPoint();
       return { ok: true, screen: 'chai' };
     }
     if (/(home|dashboard|income|revenue|earning)/.test(target)) { startHome(); return { ok: true, screen: 'home' }; }
@@ -715,6 +715,25 @@ async function goNext() {
   else startProfile(settings);
 }
 
+function launchChaiPoint() {
+  const chaiCtx = `User opened Chai Point (Rider Community) screen. Name: ${hm.s?.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Here riders share road alerts, chai tips, shift moods, and listen to City Radio. Keep replies to 1 short warm sentence.`;
+  if (isVeloceAgentActive()) {
+    sendVeloceAgentContext(chaiCtx);
+  } else if (!agentConnecting) {
+    startGlobalAgent(chaiCtx);
+  }
+  openChaiPoint({
+    lang: pf.lang,
+    name: hm.s?.name || 'Rider',
+    rideTo: hm.s?.ride?.to || '',
+    talk,
+    show,
+    toast,
+    stopSpeech: interruptSpeech,
+    onClose: () => startHome(),
+  });
+}
+
 // ---------- No-OTP visitor check-in (saves name/profile straight to the database) ----------
 const VISITOR_KEY = 'veloce.visitorId';
 let visitBumped = false;
@@ -747,7 +766,7 @@ function sendCheckin(extra = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }).catch(() => {});
+  }).catch(() => { });
 }
 
 if ('serviceWorker' in navigator) {
@@ -1906,7 +1925,7 @@ async function startHome() {
     wireRouteVoice();
     // Activate the ElevenLabs Agent cleanly on Home (after guided Profile Setup finishes!)
     // Wait briefly so the Home UI finishes painting before WebSocket + mic setup runs.
-    const homeCtx = `User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Today's earnings: ₹${hm.today?.earnings || 0}. Keep replies to 1 short sentence. If the rider asks to start a ride (e.g. "nammake oru ride poyal"), say yes warmly in their language and ask where they want to go. When they give a place, confirm briefly that the ride is starting.`;
+    const homeCtx = `User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Today's earnings: ₹${hm.today?.earnings || 0}. You can also open Chai Point (Rider Community) using open_chai_point or navigate with screen="chai" when the rider asks for Chai Point, rider community, road alerts, tips, or a break. Keep replies to 1 short sentence. If the rider asks to start a ride (e.g. "nammake oru ride poyal"), say yes warmly in their language and ask where they want to go. When they give a place, confirm briefly that the ride is starting.`;
     if (!launchDemoTour && !demoTourActive) {
       if (isVeloceAgentActive()) {
         sendVeloceAgentContext(homeCtx);
@@ -3373,14 +3392,16 @@ function openVeloceChat() {
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
   stopDashboardVoice();
   startGlobalAgent('User opened Veloce Chat.');
-  openChat({ lang: pf.lang, talk, listen, context: {}, onCommand: async (text) => {
-    if (isVeloceAgentActive() && sendVeloceAgentText(text)) return true;
-    const t = String(text).toLowerCase();
-    if (/(earnings|income|kamai|कमाई)/i.test(t)) { await talk(`Today's earnings are ${inr(hm.today?.earnings || 0)}.`, pf.lang); return true; }
-    if (/(pending deliveries|deliveries|डिलीवरी|ऑर्डर)/i.test(t)) { await talk(getDeliveries().length ? `You have ${getDeliveries().length} pending deliveries.` : 'There are no pending deliveries.', pf.lang); return true; }
-    if (/(sos|help|बचाओ)/i.test(t)) { sendSos(); await talk('SOS started.', pf.lang); return true; }
-    return false;
-  } });
+  openChat({
+    lang: pf.lang, talk, listen, context: {}, onCommand: async (text) => {
+      if (isVeloceAgentActive() && sendVeloceAgentText(text)) return true;
+      const t = String(text).toLowerCase();
+      if (/(earnings|income|kamai|कमाई)/i.test(t)) { await talk(`Today's earnings are ${inr(hm.today?.earnings || 0)}.`, pf.lang); return true; }
+      if (/(pending deliveries|deliveries|डिलीवरी|ऑर्डर)/i.test(t)) { await talk(getDeliveries().length ? `You have ${getDeliveries().length} pending deliveries.` : 'There are no pending deliveries.', pf.lang); return true; }
+      if (/(sos|help|बचाओ)/i.test(t)) { sendSos(); await talk('SOS started.', pf.lang); return true; }
+      return false;
+    }
+  });
   $('chat').classList.add('active');
   $('toolbar').hidden = true;
 }
@@ -3421,7 +3442,7 @@ document.querySelectorAll('#hm-opts [data-opt], #toolbar [data-opt]').forEach((b
   if (o === 'earn') openEarnings();
   if (o === 'del') openDeliveries();
   if (o === 'near') openNearbyMenu();
-  if (o === 'chai') openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
+  if (o === 'chai') launchChaiPoint();
   if (o === 'settings') openSettingsMenu();
 }));
 
