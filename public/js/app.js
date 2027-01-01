@@ -525,7 +525,7 @@ function syncProfileContextToAgent() {
   if (!isVeloceAgentActive() || !$('profile')?.classList.contains('active')) return;
   const key = STEPS[pf.step];
   const msg = PF_STEP_PROMPT[key];
-  if (msg) sendVeloceAgentContext(`Selected language so far: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). ${msg}`);
+  if (msg) sendVeloceAgentContext(`PROFILE SETUP ONLY. Selected language so far: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Do NOT say "I am Veloce" and do NOT ask "What would you like to do today?". ONLY ask the current step question warmly: ${msg}`);
 }
 function handleAgentProfileTranscript(text) {
   if (!$('profile')?.classList.contains('active')) return false;
