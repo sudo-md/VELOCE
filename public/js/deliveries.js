@@ -277,7 +277,10 @@ function routeView(ctx, list) {
   box.append(strip);
   const map = el('div', 'dl-map');
   box.append(map);
-  renderRouteMap(map, list, lang).catch(() => map.remove());
+  // Wait one frame so `box` is attached to the DOM (`isConnected === true`) and has layout size
+  requestAnimationFrame(() => {
+    renderRouteMap(map, list, lang).catch(() => map.remove());
+  });
   return box;
 }
 
