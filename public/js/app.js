@@ -626,6 +626,18 @@ function setStatus(t) { if ($('pf-status')) $('pf-status').textContent = t; }
 
 // Speak the question, then listen once for the answer.
 async function ask(question) {
+  if (isVeloceAgentActive()) {
+    const key = STEPS[pf.step];
+    const langName = LANGS[pf.lang] || pf.lang || 'English';
+    const prompt = key === 'lang'
+      ? 'User is on profile setup step 1 of 3 (Language). Ask them warmly which language they prefer to use.'
+      : key === 'name'
+        ? `User is on profile setup step 2 of 3 (Name). Language is ${langName}. Warmly ask them what their name is and wait for their answer.`
+        : `User is on profile setup step 3 of 3 (Age). Language is ${langName}. Name is ${pf.name || 'Rider'}. Warmly ask them how old they are and wait for their answer.`;
+    sendVeloceAgentContext(prompt);
+    setStatus(ui(4));
+    return;
+  }
   const orb = $('pf-mic');
   orb?.classList.add('listening');
   setStatus(ui(4));
@@ -638,7 +650,7 @@ const speakLang = () => (STEPS[pf.step] === 'lang' ? 'en-IN' : pf.lang);
 const listenLang = () => (STEPS[pf.step] === 'lang' ? 'hi-IN' : pf.lang);
 
 async function listenForAnswer() {
-  if (pf.busy) return;
+  if (pf.busy || isVeloceAgentActive()) return;
   interruptSpeech();
   pf.busy = true;
   const orb = $('pf-mic');
