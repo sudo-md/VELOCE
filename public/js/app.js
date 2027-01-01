@@ -751,7 +751,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=77').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=78').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
