@@ -363,8 +363,8 @@ async function handleAgentToolCall(name, params = {}) {
     if (/(setting|menu|profile|account)/.test(target)) { openSettingsMenu(); return { ok: true, screen: 'settings' }; }
     if (/(ride|map|nav)/.test(target)) {
       const dest = String(params.destination || hm.s?.ride?.to || '').trim();
-      const looksInvalid = !dest || dest.length < 3 || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(dest);
-      if (!looksInvalid) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
+      const badDest = (d) => !d || d.length < 3 || d.split(/\s+/).length > 4 || /[?']/.test(d) || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(d) || /\b(let'?s|check|today|events?|earnings?|income|revenue|profit|weather|settings?|chai|deliveries|help|sos|how|what|when|where|who|why|please|show|open|tell|give|can|could|would|should)\b/i.test(d);
+      if (!badDest(dest)) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
       startHome();
       return { ok: false, error: 'missing_destination', message: 'Ask the rider for a specific valid destination place or address on the map.' };
     }
@@ -386,8 +386,8 @@ async function handleAgentToolCall(name, params = {}) {
   }
   if (tool === 'start_ride') {
     const dest = String(params.destination || '').trim();
-    const looksInvalid = !dest || dest.length < 3 || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(dest);
-    if (looksInvalid) {
+    const badDest = (d) => !d || d.length < 3 || d.split(/\s+/).length > 4 || /[?']/.test(d) || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(d) || /\b(let'?s|check|today|events?|earnings?|income|revenue|profit|weather|settings?|chai|deliveries|help|sos|how|what|when|where|who|why|please|show|open|tell|give|can|could|would|should)\b/i.test(d);
+    if (badDest(dest)) {
       return { ok: false, error: 'invalid_destination', message: 'No valid place given. Ask the rider for a specific destination name or address on the map.' };
     }
     startRide(dest);
