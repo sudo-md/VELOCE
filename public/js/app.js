@@ -120,8 +120,13 @@ function getTheme() {
 
 function setTheme(theme, chosen = true) {
   const isDark = theme === 'dark';
+  document.documentElement.classList.toggle('light-mode', !isDark);
   document.body.classList.toggle('dark-mode', isDark);
   document.body.classList.toggle('light-mode', !isDark);
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (tc) tc.content = isDark ? '#0A0604' : '#FFFFFF';
+  const cs = document.querySelector('meta[name="color-scheme"]');
+  if (cs) cs.content = isDark ? 'dark' : 'light';
   if (chosen) {
     try { localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch { /* storage off */ }
     try { saveSettings({ theme }); } catch { }
@@ -746,7 +751,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=75').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=76').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
