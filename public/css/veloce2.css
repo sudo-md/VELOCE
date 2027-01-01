@@ -2518,3 +2518,168 @@ body.light-mode .htn-fin-profit .htn-fin-pill {
   background: rgba(255, 255, 255, 0.24) !important;
   color: #FFFFFF !important;
 }
+
+/* Complete Light Mode Overrides for Settings Panel, All Screens, Cards & Inputs */
+body.light-mode .screen,
+body.light-mode #home,
+body.light-mode #receipt,
+body.light-mode #income,
+body.light-mode #safety,
+body.light-mode #past,
+body.light-mode #profile,
+body.light-mode #profile-done,
+body.light-mode #safety .pf-foot,
+body.light-mode .cp-screen {
+  color: #14110F !important;
+}
+
+body.light-mode #home .hm-dock .hm-panel,
+body.light-mode #home .hm-dock .hm-route,
+body.light-mode .hm-panel,
+body.light-mode .hm-card,
+body.light-mode .hm-opt,
+body.light-mode #safety .sf-card,
+body.light-mode .done-card,
+body.light-mode .rm-card,
+body.light-mode .inc-details,
+body.light-mode .inc-chart-card,
+body.light-mode .hm-route,
+body.light-mode .rm-nav-card,
+body.light-mode .lang,
+body.light-mode .cp-note,
+body.light-mode .cp-composer {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(20, 17, 15, 0.12) !important;
+  color: #14110F !important;
+  box-shadow: 0 14px 36px rgba(20, 17, 15, 0.10) !important;
+}
+
+body.light-mode .st-card,
+body.light-mode .dl-route,
+body.light-mode .hm-route-res,
+body.light-mode .hm-dlist li,
+body.light-mode .ins-ask-wrap,
+body.light-mode .rm-nav-main,
+body.light-mode .hm-split div,
+body.light-mode .inc-row {
+  background: #F7F7F8 !important;
+  border: 1px solid rgba(20, 17, 15, 0.10) !important;
+  color: #14110F !important;
+  box-shadow: none !important;
+}
+
+body.light-mode .st-title,
+body.light-mode .st-row b,
+body.light-mode .st-cost,
+body.light-mode .hm-ph,
+body.light-mode .hm-pq,
+body.light-mode .hm-h,
+body.light-mode .hm-q,
+body.light-mode .hm-hello,
+body.light-mode .hm-welcome,
+body.light-mode .hm-hi,
+body.light-mode .hm-state,
+body.light-mode .hm-heard,
+body.light-mode .pf-q,
+body.light-mode .lbl,
+body.light-mode .done-card b,
+body.light-mode .inc-row-val,
+body.light-mode .inc-total-val,
+body.light-mode .cp-title,
+body.light-mode .cp-note-text {
+  color: #14110F !important;
+}
+
+body.light-mode .st-row,
+body.light-mode .done-card span,
+body.light-mode #safety .sf-sub2,
+body.light-mode #safety .fld label,
+body.light-mode .fld label,
+body.light-mode .cp-sub,
+body.light-mode .cp-note-who,
+body.light-mode .cp-note-meta {
+  color: rgba(20, 17, 15, 0.65) !important;
+}
+
+body.light-mode .st-edit-btn,
+body.light-mode .link,
+body.light-mode .hm-px {
+  color: #D6620C !important;
+}
+
+body.light-mode .st-theme-btn,
+body.light-mode .btn-ghost,
+body.light-mode #safety .btn-ghost,
+body.light-mode .hm-pbtn.dark,
+body.light-mode .hm-dbtn.dark,
+body.light-mode .hm-minus,
+body.light-mode .nb-chip,
+body.light-mode .nb-call-btn.dark,
+body.light-mode .nb-dismiss-btn,
+body.light-mode .rc-tab,
+body.light-mode .ins-toggle,
+body.light-mode .btn-theme-toggle,
+body.light-mode .btn-back-arrow,
+body.light-mode .cp-back {
+  background: #F1F2F4 !important;
+  border: 1px solid rgba(20, 17, 15, 0.14) !important;
+  color: #14110F !important;
+  box-shadow: 0 2px 8px rgba(20, 17, 15, 0.06) !important;
+}
+
+body.light-mode .st-theme-btn.active,
+body.light-mode .rc-tab.on,
+body.light-mode .ins-toggle.on {
+  background: linear-gradient(120deg, #F59A23 0%, #D96810 100%) !important;
+  border: 1px solid #D96810 !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 6px 18px rgba(217, 104, 16, 0.30) !important;
+}
+
+body.light-mode .phone-row,
+body.light-mode .fin,
+body.light-mode #safety .fin,
+body.light-mode .hm-addrow input,
+body.light-mode .hm-dest-input,
+body.light-mode .st-cost input,
+body.light-mode #pf-input,
+body.light-mode .otp input,
+body.light-mode .cp-input {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(20, 17, 15, 0.18) !important;
+  color: #14110F !important;
+  box-shadow: inset 0 1px 2px rgba(20, 17, 15, 0.05) !important;
+}
+
+body.light-mode .hd-ico {
+  background: rgba(245, 154, 35, 0.14) !important;
+  border-color: rgba(235, 110, 20, 0.28) !important;
+  color: #D6620C !important;
+}
+
+body.light-mode .nv-b {
+  color: rgba(20, 17, 15, 0.58) !important;
+}
+body.light-mode .nv-b.on,
+body.light-mode .nv-b[aria-current="page"] {
+  color: #D6620C !important;
+}
+
+body.light-mode .hm-sostop {
+  color: #FFFFFF !important;
+}
+
+body.light-mode .htn-active {
+  background: linear-gradient(160deg, #FFFFFF 0%, #FFF3E5 100%) !important;
+  color: #14110F !important;
+  border: 1px solid rgba(235, 110, 20, 0.18) !important;
+}
+body.light-mode .htn-active b,
+body.light-mode .htn-active h2,
+body.light-mode .htn-active h3 {
+  color: #14110F !important;
+}
+body.light-mode .htn-active small,
+body.light-mode .htn-active p {
+  color: rgba(20, 17, 15, 0.65) !important;
+}
