@@ -703,6 +703,10 @@ function chooseLang(code, spoken = false) {
   interruptSpeech();
   pf.lang = code;
   document.querySelectorAll('.lang').forEach((b) => b.classList.toggle('on', b.dataset.lang === code));
+  if (isVeloceAgentActive()) {
+    const langName = LANGS[code] || code;
+    sendVeloceAgentContext(`IMPORTANT: The user selected language ${langName} (${code}). From now on, ALWAYS understand and reply strictly in ${langName}. Do NOT reply in English unless the user asks in English.`);
+  }
   next();
 }
 document.querySelectorAll('.lang').forEach((b) => b.addEventListener('click', () => { chooseLang(b.dataset.lang, false); }));
@@ -1502,7 +1506,7 @@ let homeRec = null;
 
 window.addEventListener('veloce-speaking', (e) => { if (!e.detail && homeVoiceActive) setTimeout(runHomeVoice, 400); });
 function startDashboardVoice() {
-  if (homeVoiceActive) return;
+  if (homeVoiceActive || isVeloceAgentActive()) return;
   homeVoiceActive = true;
   runHomeVoice();
 }
@@ -1517,7 +1521,7 @@ function stopDashboardVoice() {
 }
 
 function runHomeVoice() {
-  if (!homeVoiceActive) return;
+  if (!homeVoiceActive || isVeloceAgentActive()) return;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return;
   // If not on home screen or if Ride Mode / SOS is active, don't run dashboard mic
