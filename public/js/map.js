@@ -186,16 +186,6 @@ export async function fetchGoogleGeocode(query, here = null, lang = 'en-IN') {
   return { source: 'google', ok: true, unclear: Boolean(data.unclear), matches: data.matches || [] };
 }
 
-const DARK_MAP_STYLE = [
-  { elementType: 'geometry', stylers: [{ color: '#0e0b09' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0e0b09' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#cfc0b0' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#2b221c' }] },
-  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#6e3a12' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#101820' }] },
-  { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-];
-
 // Creates a shared Google Map inside `container`. Returns null if Google Maps JS is unavailable.
 export async function createMapView(container, { center = { lat: 12.9716, lng: 77.5946 }, zoom = 14 } = {}) {
   const gmaps = await loadGoogleMaps();
@@ -207,7 +197,6 @@ export async function createMapView(container, { center = { lat: 12.9716, lng: 7
     disableDefaultUI: true,
     zoomControl: true,
     gestureHandling: 'greedy',
-    styles: DARK_MAP_STYLE,
   });
 
   let userMarker = null;
