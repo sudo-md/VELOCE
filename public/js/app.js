@@ -347,9 +347,10 @@ async function handleAgentToolCall(name, params = {}) {
     if (/(setting|menu|profile|account)/.test(target)) { openSettingsMenu(); return { ok: true, screen: 'settings' }; }
     if (/(ride|map|nav)/.test(target)) {
       const dest = String(params.destination || hm.s?.ride?.to || '').trim();
-      if (dest) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
+      const looksInvalid = !dest || dest.length < 3 || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(dest);
+      if (!looksInvalid) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
       startHome();
-      return { ok: true, screen: 'home', note: 'no_destination' };
+      return { ok: false, error: 'missing_destination', message: 'Ask the rider for a specific valid destination place or address on the map.' };
     }
     return { ok: false, error: `unknown_screen:${target}` };
   }
@@ -369,7 +370,10 @@ async function handleAgentToolCall(name, params = {}) {
   }
   if (tool === 'start_ride') {
     const dest = String(params.destination || '').trim();
-    if (!dest) return { ok: false, error: 'missing_destination' };
+    const looksInvalid = !dest || dest.length < 3 || /^(a |the )?(ride|place|somewhere|destination|here|there|start|go|map|location|ride place|my location|current location)$/i.test(dest);
+    if (looksInvalid) {
+      return { ok: false, error: 'invalid_destination', message: 'No valid place given. Ask the rider for a specific destination name or address on the map.' };
+    }
     startRide(dest);
     return { ok: true, destination: dest };
   }
