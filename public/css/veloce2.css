@@ -425,7 +425,7 @@ body.dark-mode .otp input {
   font-size: 16.5px !important;
   font-weight: 600 !important;
 }
-input::placeholder { color: rgba(255, 240, 220, 0.44) !important; }
+input::placeholder { color: rgba(255, 240, 220, 0.62) !important; }
 .phone-row:focus-within,
 #safety .fin:focus-within,
 .fin:focus-within,
@@ -3511,4 +3511,18 @@ body.light-mode #home .hm-dock .hm-heard {
   background: rgba(255, 255, 255, 0.96) !important;
   color: #14110F !important;
   border-color: rgba(20, 17, 15, 0.14) !important;
+}
+body.light-mode input::placeholder {
+  color: rgba(20, 17, 15, 0.48) !important;
+}
+body.dark-mode .sf-tip,
+body.dark-mode .sub-hint,
+body.dark-mode .hm-list li,
+body.dark-mode .hm-split span,
+body.dark-mode .hm-netl,
+body.dark-mode .t-lbl,
+body.dark-mode .t-val b,
+body.dark-mode .htn-act-id,
+body.dark-mode .htn-loc small {
+  color: rgba(255, 245, 232, 0.84) !important;
 }

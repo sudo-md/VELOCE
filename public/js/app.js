@@ -113,7 +113,7 @@ document.addEventListener('keydown', unlockVoice, { capture: true });
 
 // ---------- Dark / Light Mode Theme ----------
 // Dark by default for everyone. Light only when the rider switches to it (toggle, Settings, or voice).
-const THEME_KEY = 'veloce_theme_choice';
+const THEME_KEY = 'veloce_theme_v2';
 function getTheme() {
   try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
 }
@@ -751,7 +751,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=76').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=77').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
