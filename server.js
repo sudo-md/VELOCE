@@ -44,6 +44,37 @@ const ELEVEN_VOICE_ID = () => (process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvD
 const ELEVEN_TTS_MODEL = () => (process.env.ELEVENLABS_TTS_MODEL || 'eleven_flash_v2_5').trim();
 const ELEVEN_AGENT_ID = () => (process.env.ELEVENLABS_AGENT_ID || '').trim();
 const hasElevenAgent = () => hasElevenKey() && Boolean(ELEVEN_AGENT_ID());
+let cachedAgentVoiceId = '';
+let agentVoicePromise = null;
+async function resolveElevenVoiceId() {
+  if (cachedAgentVoiceId) return cachedAgentVoiceId;
+  if (!hasElevenAgent()) return ELEVEN_VOICE_ID();
+  if (!agentVoicePromise) {
+    agentVoicePromise = (async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const r = await fetch(`${ELEVEN_BASE()}/v1/convai/agents/${encodeURIComponent(ELEVEN_AGENT_ID())}`, {
+          headers: { 'xi-api-key': elevenKey() },
+          signal: ctrl.signal,
+        });
+        if (r.ok) {
+          const data = await r.json();
+          const vid = String(data?.conversation_config?.tts?.voice_id || '').trim();
+          if (vid) {
+            cachedAgentVoiceId = vid;
+            console.log(`ElevenLabs TTS synced to agent voice_id=${vid}`);
+          }
+        }
+      } catch { /* fall back to ELEVENLABS_VOICE_ID */ } finally {
+        clearTimeout(timer);
+        agentVoicePromise = null;
+      }
+      return cachedAgentVoiceId || ELEVEN_VOICE_ID();
+    })();
+  }
+  return agentVoicePromise;
+}
 const ELEVEN_TIMEOUT_MS = 10000;
 // Languages accepted cleanly by ElevenLabs Flash v2.5 ISO 639-1 language_code (others auto-detect from script).
 const ELEVEN_LANGS = new Set(['en', 'hi', 'ta']);
@@ -152,7 +183,7 @@ const sarvamMessage = (data) =>
 async function callElevenTtsStream(text, lang) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ELEVEN_TIMEOUT_MS);
-  const voiceId = ELEVEN_VOICE_ID();
+  const voiceId = await resolveElevenVoiceId();
   const modelId = ELEVEN_TTS_MODEL();
   const body = {
     text,
