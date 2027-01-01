@@ -41,6 +41,21 @@ export async function fetchElevenSignedUrl() {
   }
 }
 
+function resampleTo16k(float32, inputRate) {
+  if (!inputRate || inputRate === 16000) return float32;
+  const ratio = inputRate / 16000;
+  const outLen = Math.max(1, Math.round(float32.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const next = Math.min(float32.length - 1, idx + 1);
+    const frac = pos - idx;
+    out[i] = float32[idx] * (1 - frac) + float32[next] * frac;
+  }
+  return out;
+}
+
 function pcm16ToBase64(float32) {
   const buf = new ArrayBuffer(float32.length * 2);
   const view = new DataView(buf);
@@ -50,7 +65,10 @@ function pcm16ToBase64(float32) {
   }
   const bytes = new Uint8Array(buf);
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
   return btoa(bin);
 }
 
@@ -95,16 +113,26 @@ export async function startElevenAgentSession(handlers = {}) {
     throw err;
   }
 
-  const ws = new WebSocket(sess.signedUrl);
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-  const playCtx = AC ? new AC({ sampleRate: 16000 }) : null;
-  const micCtx = AC ? new AC({ sampleRate: 16000 }) : null;
+  const makeCtx = () => {
+    if (!AC) return null;
+    try { return new AC({ sampleRate: 16000 }); } catch { return new AC(); }
+  };
+  const ws = new WebSocket(sess.signedUrl);
+  const playCtx = makeCtx();
+  const micCtx = makeCtx();
   let nextPlayTime = 0;
   let closed = false;
   let activeSources = [];
   let micNode = null;
   let micSource = null;
   let micMute = null;
+  let lastState = 'connecting';
+  const emitState = (s) => {
+    if (lastState === s) return;
+    lastState = s;
+    onState(s);
+  };
 
   const stopPlayback = () => {
     activeSources.forEach((src) => { try { src.stop(); } catch { /* ignore */ } });
@@ -137,22 +165,26 @@ export async function startElevenAgentSession(handlers = {}) {
     try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
     try { micCtx?.close(); playCtx?.close(); } catch { /* ignore */ }
     try { if (ws.readyState <= WebSocket.OPEN) ws.close(); } catch { /* ignore */ }
-    onState('closed');
+    emitState('closed');
   };
 
   ws.onopen = () => {
     if (closed) return;
-    onState('listening');
+    emitState('listening');
     if (micCtx) {
+      if (micCtx.state === 'suspended') micCtx.resume().catch(() => {});
       micSource = micCtx.createMediaStreamSource(stream);
-      micNode = micCtx.createScriptProcessor(2048, 1, 1);
+      // 4096 buffer keeps main-thread CPU & WebSocket traffic low on mobile phones
+      micNode = micCtx.createScriptProcessor(4096, 1, 1);
       // Silent sink so ScriptProcessor keeps firing without playing mic audio back through speakers
       micMute = micCtx.createGain();
       micMute.gain.value = 0;
+      const inRate = micCtx.sampleRate || 16000;
       micNode.onaudioprocess = (e) => {
-        if (closed || ws.readyState !== WebSocket.OPEN) return;
+        if (closed || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64000) return;
         const input = e.inputBuffer.getChannelData(0);
-        ws.send(JSON.stringify({ user_audio_chunk: pcm16ToBase64(input) }));
+        const pcm16k = inRate === 16000 ? input : resampleTo16k(input, inRate);
+        ws.send(JSON.stringify({ user_audio_chunk: pcm16ToBase64(pcm16k) }));
       };
       micSource.connect(micNode);
       micNode.connect(micMute);
@@ -178,14 +210,14 @@ export async function startElevenAgentSession(handlers = {}) {
       return;
     }
     if (msg.type === 'audio' && msg.audio_event?.audio_base_64) {
-      onState('speaking');
+      emitState('speaking');
       playChunk(msg.audio_event.audio_base_64);
       return;
     }
     if (msg.type === 'interruption') {
       // Natural barge-in: stop agent audio immediately when rider speaks.
       stopPlayback();
-      onState('listening');
+      emitState('listening');
       return;
     }
     if (msg.type === 'client_tool_call' && msg.client_tool_call) {
