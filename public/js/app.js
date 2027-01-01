@@ -309,9 +309,11 @@ let agentStartedFromUser = false;
 async function handleAgentToolCall(name, params = {}) {
   const tool = String(name || '').trim().toLowerCase();
   if (tool === 'log_entry') {
-    const type = params.type === 'expense' ? 'expense' : 'earning';
-    const amount = Number(params.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'invalid_amount' };
+    const rawType = String(params.type || 'earning').trim().toLowerCase();
+    const type = /(expense|spent|fuel|petrol|cost)/.test(rawType) ? 'expense' : 'earning';
+    const rawAmt = String(params.amount ?? params.value ?? params.rupees ?? params.earnings ?? '').replace(/[^0-9.]/g, '');
+    const amount = Number(rawAmt);
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'invalid_amount', message: 'Ask the rider for a valid rupee amount greater than zero.' };
     await addEntry({
       type,
       amount,
@@ -322,7 +324,7 @@ async function handleAgentToolCall(name, params = {}) {
     syncNow();
     await refreshToday();
     refreshWeek();
-    return { ok: true, type, amount, todayEarnings: hm.today?.earnings || 0, todayNet: hm.today?.net || 0 };
+    return { ok: true, type, amount, todayEarnings: hm.today?.earnings || 0, todayExpenses: hm.today?.expenses || 0, todayNet: hm.today?.net || 0 };
   }
   if (tool === 'get_today_summary' || tool === 'get_revenue' || tool === 'get_earnings' || tool === 'get_income' || tool === 'get_summary') {
     await refreshToday();
@@ -340,8 +342,16 @@ async function handleAgentToolCall(name, params = {}) {
       todayTrips: t.trips,
     };
   }
+  if (tool === 'open_chai_point' || tool === 'chai_point') {
+    openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
+    return { ok: true, screen: 'chai' };
+  }
   if (tool === 'navigate' || tool === 'open_screen' || tool === 'go_to') {
     const target = String(params.screen || params.target || params.page || '').trim().toLowerCase();
+    if (/(chai|tea|break|radio|community)/.test(target)) {
+      openChaiPoint({ lang: pf.lang, name: hm.s?.name || 'Rider', rideTo: hm.s?.ride?.to || '', talk, show, toast, stopSpeech: interruptSpeech, onClose: () => startHome() });
+      return { ok: true, screen: 'chai' };
+    }
     if (/(home|dashboard|income|revenue|earning)/.test(target)) { startHome(); return { ok: true, screen: 'home' }; }
     if (/(past|history|deliver)/.test(target)) { openPast(); return { ok: true, screen: 'past' }; }
     if (/(setting|menu|profile|account)/.test(target)) { openSettingsMenu(); return { ok: true, screen: 'settings' }; }
@@ -1614,42 +1624,50 @@ function wireRouteVoice() {
   });
 }
 
+let homeLoadSequence = 0;
 async function startHome() {
-  try { hm.s = await getSettings(); } catch { hm.s = {}; }
-  if (hm.s.lang) pf.lang = hm.s.lang;
-  document.querySelectorAll('#home [data-h], #receipt [data-h], #sos-over [data-h]').forEach((el) => { el.textContent = hT(+el.dataset.h); });
-  $('demo-bar').hidden = !hm.s.demo;
-  $('hm-hi').textContent = `${hT(0)}, ${hm.s.name || ''}`.replace(/,\s*$/, '');
-  renderHero();
-  $('hm-amt').placeholder = '₹';
-  show('home');
-  renderVehicle();
-  const callBtn = $('hm-call');
-  if (callBtn) {
-    const p = hm.s.contacts?.[0]?.phone || hm.s.contactPhone || '';
-    const name = hm.s.contacts?.[0]?.name || hm.s.contactName || '';
-    callBtn.textContent = name ? `📞 ${name}` : (p ? `📞 ${p}` : hT(26));
-    callBtn.onclick = (e) => { e.preventDefault(); window.location.href = `tel:${p || '112'}`; };
-  }
-  await refreshToday();
-  refreshWeek();
-  homeEnteredAt = Date.now();
-  initLiveStatus();
-  sendCheckin({
-    name: hm.s?.name || pf.name || '',
-    age: hm.s?.age || null,
-    lang: hm.s?.lang || pf.lang || '',
-    vehicleNo: hm.s?.vehicleNo || '',
-    source: hm.s?.demo ? 'demo' : 'home',
-    bumpVisit: !visitBumped,
-  });
-  visitBumped = true;
+  const loadSequence = ++homeLoadSequence;
+  const loading = $('home-loading');
+  loading.hidden = false;
+  try {
+    try { hm.s = await getSettings(); } catch { hm.s = {}; }
+    if (hm.s.lang) pf.lang = hm.s.lang;
+    document.querySelectorAll('#home [data-h], #receipt [data-h], #sos-over [data-h]').forEach((el) => { el.textContent = hT(+el.dataset.h); });
+    $('demo-bar').hidden = !hm.s.demo;
+    $('hm-hi').textContent = `${hT(0)}, ${hm.s.name || ''}`.replace(/,\s*$/, '');
+    renderHero();
+    $('hm-amt').placeholder = '₹';
+    show('home');
+    renderVehicle();
+    const callBtn = $('hm-call');
+    if (callBtn) {
+      const p = hm.s.contacts?.[0]?.phone || hm.s.contactPhone || '';
+      const name = hm.s.contacts?.[0]?.name || hm.s.contactName || '';
+      callBtn.textContent = name ? `📞 ${name}` : (p ? `📞 ${p}` : hT(26));
+      callBtn.onclick = (e) => { e.preventDefault(); window.location.href = `tel:${p || '112'}`; };
+    }
+    await refreshToday();
+    refreshWeek();
+    homeEnteredAt = Date.now();
+    initLiveStatus();
+    sendCheckin({
+      name: hm.s?.name || pf.name || '',
+      age: hm.s?.age || null,
+      lang: hm.s?.lang || pf.lang || '',
+      vehicleNo: hm.s?.vehicleNo || '',
+      source: hm.s?.demo ? 'demo' : 'home',
+      bumpVisit: !visitBumped,
+    });
+    visitBumped = true;
 
-  wireRouteVoice();
-  if (agentStartedFromUser && isVeloceAgentActive()) {
-    sendVeloceAgentContext(`User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${pf.lang}. Today's earnings: ₹${hm.today?.earnings || 0}.`);
-  } else {
-    startDashboardVoice();
+    wireRouteVoice();
+    if (agentStartedFromUser && isVeloceAgentActive()) {
+      sendVeloceAgentContext(`User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${pf.lang}. Today's earnings: ₹${hm.today?.earnings || 0}.`);
+    } else {
+      startDashboardVoice();
+    }
+  } finally {
+    if (loadSequence === homeLoadSequence) loading.hidden = true;
   }
 }
 
