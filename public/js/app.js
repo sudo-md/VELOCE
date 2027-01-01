@@ -2703,15 +2703,9 @@ async function routeHeard(heard, { quiet = false } = {}) {
   talk(wT(17), pf.lang);
 }
 
-// Anything the rules don't understand -> Sarvam via the server (see ask.js). false = no backend/key: caller replies.
-async function askSarvam(text) {
-  return answerAsk(text, {
-    lang: pf.lang, talk, panel, el, rideTo: hm.s.ride?.to,
-    onThinking: (on) => {
-      $('hm-orb').classList.toggle('thinking', on);
-      $('hm-state').textContent = on ? aTthinking() : '';
-    },
-  });
+// Anything the rules don't understand -> disabled (Sarvam removed in favor of ElevenLabs Agent).
+async function askSarvam() {
+  return false;
 }
 const aTthinking = () => ({ 'hi-IN': 'सोच रहे हैं…', 'mr-IN': 'विचार करत आहे…', 'bn-IN': 'ভাবছি…', 'ta-IN': 'யோசிக்கிறேன்…', 'te-IN': 'ఆలోచిస్తున్నాను…', 'kn-IN': 'ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ…', 'ml-IN': 'ആലോചിക്കുന്നു…', 'gu-IN': 'વિચારી રહ્યા છીએ…', 'pa-IN': 'ਸੋਚ ਰਹੇ ਹਾਂ…' }[pf.lang] || 'Thinking…');
 
