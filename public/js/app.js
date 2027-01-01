@@ -12,7 +12,7 @@ import { parseOrderSpeech, looksLikeOrder, checkOrder, sayCheck, showCheck, pT, 
 import { listen, speak, stopListening, stopSpeaking } from './voice.js';
 import { logVoiceTotal } from './debug.js';
 import { openIncomeStatsView } from './income.js';
-import { openChaiPoint, chaiPointLabel } from './chaipoint.js';
+import { openChaiPoint, closeChaiPoint, chaiPointLabel } from './chaipoint.js';
 import { startDemo, endDemo } from './demo.js';
 import { openChat, closeChat, sendChat, micChat, newChat } from './chat.js';
 import {
@@ -662,6 +662,8 @@ $('start-new-user').addEventListener('click', () => {
   startProfile();
 });
 
+let demoTourPending = false;
+let demoTourActive = false;
 $('try-demo').addEventListener('click', async () => {
   const b = $('try-demo');
   if (b.disabled) return;
@@ -676,6 +678,7 @@ $('try-demo').addEventListener('click', async () => {
     const here = await Promise.race([getPosition().catch(() => null), new Promise((r) => { setTimeout(() => r(null), 2500); })]);
     if (!(await startDemo({ here }))) { toast('This device already has rider data. The demo cannot replace it.'); return; }
     clearInterval(featureTimer);
+    demoTourPending = true;
     goNext();
   } catch { toast('Could not start the demo. Please try again.'); } finally { b.disabled = false; }
 });
@@ -1855,9 +1858,12 @@ async function startHome() {
   const loadSequence = ++homeLoadSequence;
   const loadingStartedAt = Date.now();
   const loading = $('home-loading');
+  let launchDemoTour = false;
   loading.hidden = false;
   try {
     try { hm.s = await getSettings(); } catch { hm.s = {}; }
+    launchDemoTour = demoTourPending && hm.s.demo;
+    if (launchDemoTour) demoTourPending = false;
     if (hm.s.lang) pf.lang = hm.s.lang;
     document.querySelectorAll('#home [data-h], #receipt [data-h], #sos-over [data-h]').forEach((el) => { el.textContent = hT(+el.dataset.h); });
     $('demo-bar').hidden = !hm.s.demo;
@@ -1891,20 +1897,380 @@ async function startHome() {
     // Activate the ElevenLabs Agent cleanly on Home (after guided Profile Setup finishes!)
     // Wait briefly so the Home UI finishes painting before WebSocket + mic setup runs.
     const homeCtx = `User is on Home dashboard. Name: ${hm.s.name || 'Rider'}. Language: ${LANGS[pf.lang] || pf.lang} (${pf.lang}). Today's earnings: ₹${hm.today?.earnings || 0}. Keep replies to 1 short sentence. If the rider asks to start a ride (e.g. "nammake oru ride poyal"), say yes warmly in their language and ask where they want to go. When they give a place, confirm briefly that the ride is starting.`;
-    if (isVeloceAgentActive()) {
-      sendVeloceAgentContext(homeCtx);
-    } else if (!agentConnecting) {
-      setTimeout(() => {
-        if ($('home')?.classList.contains('active') && !document.querySelector('.rm-screen')) {
-          startGlobalAgent(homeCtx);
-        }
-      }, 300);
+    if (!launchDemoTour && !demoTourActive) {
+      if (isVeloceAgentActive()) {
+        sendVeloceAgentContext(homeCtx);
+      } else if (!agentConnecting) {
+        setTimeout(() => {
+          if ($('home')?.classList.contains('active') && !document.querySelector('.rm-screen') && !demoTourActive) {
+            startGlobalAgent(homeCtx);
+          }
+        }, 300);
+      }
     }
   } finally {
     const remaining = 800 - (Date.now() - loadingStartedAt);
     if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
-    if (loadSequence === homeLoadSequence) loading.hidden = true;
+    if (loadSequence === homeLoadSequence) {
+      loading.hidden = true;
+      if (launchDemoTour) startDemoTour();
+    }
   }
+}
+
+const DEMO_TOUR_STEPS = [
+  {
+    kind: 'welcome',
+    selector: '.hm-greeting-row',
+    title: 'Hi rider, welcome to Veloce',
+    copy: 'Your riding companion keeps deliveries, earnings, and useful rider tools together. This quick tour shows the main features.',
+  },
+  {
+    kind: 'orders',
+    selector: '#hm-panel .dl-route .dl-rtitle',
+    title: 'Add orders and build a route',
+    copy: 'Watch sample orders appear. Veloce reads each customer and address, then prepares the route.',
+  },
+  {
+    kind: 'ride',
+    selector: '#hm-panel .hm-prow .hm-pbtn.green',
+    title: 'Start a route, then log the fare',
+    copy: 'From Deliveries, tap Start route to begin. Watch a 10-second ride preview; after a delivery, record the money you earned.',
+  },
+  {
+    kind: 'earnings',
+    selector: '#inc-card',
+    title: 'See your earnings at a glance',
+    copy: 'Switch between daily, weekly, and monthly views to compare income on the chart, with expenses and net profit below.',
+  },
+  {
+    kind: 'receipt',
+    selector: '#rc-paper',
+    title: 'Review your receipt',
+    copy: 'Your statement summarizes trips, earnings, spending, and net income for the selected period.',
+  },
+  {
+    kind: 'chai',
+    selector: '.cp-hero',
+    title: 'Take a break at Chai Point',
+    copy: 'Check in with nearby riders, share a road update, or take a quick breather between deliveries.',
+  },
+  {
+    kind: 'profit',
+    selector: '#htn-check-profit',
+    title: 'Check whether an order is worth it',
+    copy: 'Enter the fare earned (Z), total route distance (X km), and pickup distance (Y km). Veloce estimates fuel, bike wear, and your real profit.',
+  },
+];
+
+const DEMO_TOUR_ORDERS = [
+  {
+    id: '#VD20431',
+    name: 'Anjali Menon',
+    phone: '98765 00001',
+    address: 'Door 14, Sree Nilayam, near Thrithala Shiva Temple, Thrithala, Palakkad, Kerala 679534',
+    payment: 'Prepaid',
+    items: '1 parcel',
+    slot: 'Today, 10 am – 1 pm',
+  },
+  {
+    id: '#VD20432',
+    name: 'Rahul Varghese',
+    phone: '98765 00002',
+    address: '1st Floor, KP Complex, near Pattambi Railway Station, Pattambi, Palakkad, Kerala 679303',
+    payment: 'COD ₹749',
+    items: '2 parcels',
+    slot: 'Today, 10 am – 1 pm',
+  },
+  {
+    id: '#VD20433',
+    name: 'Fathima Noor',
+    phone: '98765 00003',
+    address: 'House No. 8, near Koottanad Bus Stand, Koottanad, Palakkad, Kerala 679533',
+    payment: 'Prepaid',
+    items: '1 parcel',
+    slot: 'Today, 1 pm – 4 pm',
+  },
+];
+
+let demoTourStep = 0;
+let demoTourTimers = [];
+
+function clearDemoTourTimers() {
+  demoTourTimers.forEach((timer) => clearTimeout(timer));
+  demoTourTimers = [];
+}
+
+function scheduleDemoTour(callback, delay) {
+  demoTourTimers.push(setTimeout(callback, delay));
+}
+
+function handleDemoTourKeydown(event) {
+  if (!demoTourActive) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    finishDemoTour();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const controls = [...$('demo-tour-card').querySelectorAll('button:not(:disabled)')];
+  if (!controls.length) return;
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function startDemoTour() {
+  if (!hm.s?.demo) return;
+  demoTourActive = true;
+  stopVeloceAgent();
+  interruptSpeech();
+  stopListening();
+  const root = $('demo-tour');
+  root.hidden = false;
+  root.setAttribute('aria-hidden', 'false');
+  $('demo-tour-next').onclick = () => {
+    if (demoTourStep === DEMO_TOUR_STEPS.length - 1) finishDemoTour();
+    else goToDemoTourStep(demoTourStep + 1);
+  };
+  $('demo-tour-back').onclick = () => {
+    if (demoTourStep > 0) goToDemoTourStep(demoTourStep - 1);
+  };
+  $('demo-tour-skip').onclick = finishDemoTour;
+  document.addEventListener('keydown', handleDemoTourKeydown);
+  window.addEventListener('resize', positionDemoTour);
+  document.addEventListener('scroll', positionDemoTour, true);
+  goToDemoTourStep(0);
+}
+
+function goToDemoTourStep(index) {
+  showDemoTourStep(index).catch((error) => {
+    console.error('Could not open a demo tour step.', error);
+    toast('The tour could not open this screen. Returning to your dashboard.');
+    finishDemoTour();
+  });
+}
+
+async function showDemoTourStep(index) {
+  clearDemoTourTimers();
+  demoTourStep = index;
+  const step = DEMO_TOUR_STEPS[index];
+  if (!step) return;
+  if ($('chaipoint')?.classList.contains('active')) closeChaiPoint();
+  closePanel();
+  $('hm-route-card').hidden = true;
+
+  if (step.kind === 'welcome' || step.kind === 'orders' || step.kind === 'ride' || step.kind === 'profit') {
+    show('home');
+    if (step.kind === 'orders') {
+      await applyDemoTourOrders();
+      openDeliveries(false);
+    } else if (step.kind === 'ride') openDeliveries(false);
+  } else if (step.kind === 'earnings') {
+    await openEarnings({ silent: true });
+  } else if (step.kind === 'receipt') {
+    await openReceipt('income');
+  } else if (step.kind === 'chai') {
+    await openChaiPoint({
+      lang: pf.lang,
+      name: hm.s?.name || 'Rider',
+      rideTo: hm.s?.ride?.to || '',
+      talk,
+      show,
+      toast,
+      stopSpeech: () => { stopSpeaking(); stopListening(); },
+      onClose: () => { if (!demoTourActive) startHome(); },
+    });
+  }
+
+  $('demo-tour-progress').textContent = `Step ${index + 1} of ${DEMO_TOUR_STEPS.length}`;
+  $('demo-tour-title').textContent = step.title;
+  $('demo-tour-copy').textContent = step.copy;
+  $('demo-tour-stage').replaceChildren();
+  $('demo-tour-next').textContent = index === DEMO_TOUR_STEPS.length - 1 ? 'Finish tour' : 'Continue';
+  $('demo-tour-next').disabled = step.kind === 'orders' || step.kind === 'ride';
+  $('demo-tour-back').disabled = index === 0;
+
+  if (step.kind === 'orders') startDemoTourOrderPreview();
+  if (step.kind === 'ride') startDemoTourRidePreview();
+
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const target = document.querySelector(step.selector);
+  if (!target || target.hidden || !target.getClientRects().length) {
+    throw new Error(`Demo tour target is not visible: ${step.selector}`);
+  }
+  target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+  positionDemoTour();
+  scheduleDemoTour(positionDemoTour, 180);
+  if (index === 0) $('demo-tour-next').focus();
+}
+
+async function applyDemoTourOrders() {
+  if (!hm.s?.demo) return;
+  const stops = getDeliveries().map((stop, index) => {
+    const sample = DEMO_TOUR_ORDERS[index];
+    if (!sample) return stop;
+    return {
+      ...stop,
+      name: sample.name,
+      phone: '',
+      address: sample.address,
+      orderId: sample.id,
+      payment: sample.payment,
+      items: sample.items,
+      slot: sample.slot,
+    };
+  });
+  await setDeliveries(stops);
+}
+
+function renderDemoTourOrder(order) {
+  const card = el('article', 'demo-tour-sample-order');
+  const header = el('div', 'demo-tour-order-top');
+  header.append(el('b', '', 'SampleMart Delivery'), el('span', '', 'Sample order'));
+  card.append(header);
+  const fields = el('div', 'demo-tour-order-fields');
+  const addField = (label, value, wide = false) => {
+    const field = el('div', `demo-tour-order-field${wide ? ' wide' : ''}`);
+    field.append(el('small', '', label), el('b', '', value));
+    fields.append(field);
+  };
+  addField('Order ID', order.id);
+  addField('Customer', order.name);
+  addField('Phone', order.phone);
+  addField('Payment · items', `${order.payment} · ${order.items}`);
+  addField('Delivery address', order.address, true);
+  addField('Delivery slot', order.slot, true);
+  card.append(fields);
+  return card;
+}
+
+function startDemoTourOrderPreview() {
+  const stage = $('demo-tour-stage');
+  const next = $('demo-tour-next');
+  DEMO_TOUR_ORDERS.forEach((order, index) => {
+    scheduleDemoTour(() => {
+      if (!demoTourActive || demoTourStep !== 1) return;
+      stage.replaceChildren(renderDemoTourOrder(order));
+      if (index === DEMO_TOUR_ORDERS.length - 1) {
+        scheduleDemoTour(() => {
+          if (!demoTourActive || demoTourStep !== 1) return;
+          const ready = el('div', 'demo-tour-route-ready');
+          ready.append(el('i'), document.createTextNode('3 sample orders added · Route ready'));
+          stage.append(ready);
+          next.disabled = false;
+          positionDemoTour();
+        }, 650);
+      }
+    }, index * 1250);
+  });
+}
+
+function startDemoTourRidePreview() {
+  const stage = $('demo-tour-stage');
+  const next = $('demo-tour-next');
+  const ride = el('div', 'demo-tour-ride-demo');
+  const top = el('div', 'demo-tour-ride-top');
+  const clock = el('b', 'demo-tour-ride-clock', '00:10');
+  top.append(el('span', '', 'Sample route in progress'), clock);
+  const track = el('div', 'demo-tour-ride-track');
+  const fill = el('i');
+  track.append(fill);
+  ride.append(top, track, el('div', 'demo-tour-ride-caption', 'Following the next delivery stop…'));
+  stage.append(ride);
+
+  let remaining = 10;
+  const tick = () => {
+    if (!demoTourActive || demoTourStep !== 2) return;
+    remaining -= 1;
+    clock.textContent = `00:${String(remaining).padStart(2, '0')}`;
+    fill.style.width = `${(10 - remaining) * 10}%`;
+    if (remaining > 0) {
+      scheduleDemoTour(tick, 1000);
+      return;
+    }
+    const fare = el('div', 'demo-tour-fare');
+    const details = el('div');
+    const amount = el('b', '', '₹0');
+    details.append(el('small', '', 'Enter money earned · demo only'), amount);
+    fare.append(details, el('span', 'demo-tour-fare-note', 'Not saved'));
+    stage.append(fare);
+    positionDemoTour();
+    let earned = 0;
+    const countFare = () => {
+      earned = Math.min(180, earned + 60);
+      amount.textContent = `₹${earned}`;
+      if (earned < 180) scheduleDemoTour(countFare, 140);
+      else next.disabled = false;
+    };
+    scheduleDemoTour(countFare, 140);
+  };
+  scheduleDemoTour(tick, 1000);
+}
+
+function positionDemoTour() {
+  if (!demoTourActive) return;
+  const step = DEMO_TOUR_STEPS[demoTourStep];
+  const target = step && document.querySelector(step.selector);
+  if (!target || !target.getClientRects().length) return;
+  const rect = target.getBoundingClientRect();
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const x1 = Math.max(0, rect.left - 8);
+  const y1 = Math.max(0, rect.top - 8);
+  const x2 = Math.min(width, rect.right + 8);
+  const y2 = Math.min(height, rect.bottom + 8);
+  const spotlight = $('demo-tour-spotlight');
+  spotlight.style.left = `${x1}px`;
+  spotlight.style.top = `${y1}px`;
+  spotlight.style.width = `${Math.max(0, x2 - x1)}px`;
+  spotlight.style.height = `${Math.max(0, y2 - y1)}px`;
+  const setShade = (side, left, top, shadeWidth, shadeHeight) => {
+    const shade = document.querySelector(`.demo-tour-shade[data-side="${side}"]`);
+    shade.style.left = `${left}px`;
+    shade.style.top = `${top}px`;
+    shade.style.width = `${Math.max(0, shadeWidth)}px`;
+    shade.style.height = `${Math.max(0, shadeHeight)}px`;
+  };
+  setShade('top', 0, 0, width, y1);
+  setShade('left', 0, y1, x1, y2 - y1);
+  setShade('right', x2, y1, width - x2, y2 - y1);
+  setShade('bottom', 0, y2, width, height - y2);
+
+  const card = $('demo-tour-card');
+  const cardHeight = card.getBoundingClientRect().height;
+  const gap = 12;
+  const below = height - y2;
+  const above = y1;
+  let top;
+  if (below >= cardHeight + gap) top = y2 + gap;
+  else if (above >= cardHeight + gap) top = y1 - cardHeight - gap;
+  else top = Math.max(8, Math.min(height - cardHeight - 8, y1 + ((y2 - y1 - cardHeight) / 2)));
+  card.style.top = `${top}px`;
+}
+
+function finishDemoTour() {
+  clearDemoTourTimers();
+  if ($('chaipoint')?.classList.contains('active')) closeChaiPoint();
+  document.removeEventListener('keydown', handleDemoTourKeydown);
+  window.removeEventListener('resize', positionDemoTour);
+  document.removeEventListener('scroll', positionDemoTour, true);
+  document.activeElement?.blur();
+  $('demo-tour').hidden = true;
+  $('demo-tour').setAttribute('aria-hidden', 'true');
+  closePanel();
+  show('home');
+  demoTourActive = false;
+  $('hm-orb')?.focus({ preventScroll: true });
+  if (hm.s?.demo) setTimeout(() => {
+    if ($('home')?.classList.contains('active') && !demoTourActive) runHomeVoice();
+  }, 300);
 }
 
 // ---------- 1. Revenue ----------
@@ -3270,7 +3636,7 @@ async function amountHeard(text) {
 }
 
 // ---------- 2. Check earnings (Income Statistics) ----------
-async function openEarnings() {
+async function openEarnings({ silent = false } = {}) {
   await refreshToday();
   const t = hm.today || { earnings: 0, expenses: 0, net: 0, trips: 0 };
   closePanel();
@@ -3282,7 +3648,7 @@ async function openEarnings() {
     onViewReceipt: () => openReceipt('income'),
     onToggleTheme: (dark) => setTheme(dark ? 'dark' : 'light'),
   });
-  talk(hT(25, { e: sayAmt(t.earnings), s: sayAmt(t.expenses), n: sayAmt(t.net) }), pf.lang);
+  if (!silent) talk(hT(25, { e: sayAmt(t.earnings), s: sayAmt(t.expenses), n: sayAmt(t.net) }), pf.lang);
 }
 
 // ---------- Order check: real profit after petrol + bike wear, pickup distance included ----------

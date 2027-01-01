@@ -15,8 +15,8 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans:wght@500;600;700&family=Noto+Sans+Devanagari:wght@500;600;700&family=Noto+Sans+Bengali:wght@700&family=Noto+Sans+Tamil:wght@700&family=Noto+Sans+Telugu:wght@700&family=Noto+Sans+Kannada:wght@700&family=Noto+Sans+Malayalam:wght@700&family=Noto+Sans+Gujarati:wght@700&family=Noto+Sans+Gurmukhi:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="./css/veloce.css?v=73">
-  <link rel="stylesheet" href="./css/veloce2.css?v=73">
+  <link rel="stylesheet" href="./css/veloce.css?v=74">
+  <link rel="stylesheet" href="./css/veloce2.css?v=74">
 </head>
 
 <body>
@@ -744,7 +744,27 @@
     <div class="home-loading-track" aria-hidden="true"><span></span></div>
   </div>
 </div>
-<script type="module" src="./js/app.js?v=73"></script>
+<div class="demo-tour" id="demo-tour" aria-hidden="true" hidden>
+  <div class="demo-tour-shade" data-side="top"></div>
+  <div class="demo-tour-shade" data-side="left"></div>
+  <div class="demo-tour-shade" data-side="right"></div>
+  <div class="demo-tour-shade" data-side="bottom"></div>
+  <div class="demo-tour-spotlight" id="demo-tour-spotlight" aria-hidden="true"></div>
+  <section class="demo-tour-card" id="demo-tour-card" role="dialog" aria-modal="true" aria-labelledby="demo-tour-title" aria-describedby="demo-tour-copy">
+    <div class="demo-tour-topline">
+      <span class="demo-tour-progress" id="demo-tour-progress"></span>
+      <button type="button" class="demo-tour-skip" id="demo-tour-skip">Skip tour</button>
+    </div>
+    <h2 id="demo-tour-title"></h2>
+    <p id="demo-tour-copy"></p>
+    <div class="demo-tour-stage" id="demo-tour-stage" aria-live="polite"></div>
+    <div class="demo-tour-actions">
+      <button type="button" class="demo-tour-back" id="demo-tour-back">Back</button>
+      <button type="button" class="demo-tour-next" id="demo-tour-next">Continue</button>
+    </div>
+  </section>
+</div>
+<script type="module" src="./js/app.js?v=74"></script>
 </body>
 
 </html>
