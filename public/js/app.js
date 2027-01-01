@@ -229,6 +229,8 @@ const speakingEvent = () => window.dispatchEvent(new CustomEvent('veloce-speakin
 async function talk(text, lang) {
   const clean = speakable(text);
   if (!clean) return;
+  // When the live ElevenLabs Conversational AI Agent is active, never interrupt it with Sarvam/device TTS.
+  if (isVeloceAgentActive()) return;
   if (!window.__veloceRadioSpeaking) window.dispatchEvent(new Event('veloce-app-voice'));
   const mine = ++talkSeq;
   // Always silence any previously playing voice immediately so two voices never coincide
@@ -322,10 +324,35 @@ async function handleAgentToolCall(name, params = {}) {
     refreshWeek();
     return { ok: true, type, amount, todayEarnings: hm.today?.earnings || 0, todayNet: hm.today?.net || 0 };
   }
-  if (tool === 'get_today_summary') {
+  if (tool === 'get_today_summary' || tool === 'get_revenue' || tool === 'get_earnings' || tool === 'get_income' || tool === 'get_summary') {
     await refreshToday();
+    refreshWeek();
     const t = hm.today || { earnings: 0, expenses: 0, net: 0, trips: 0 };
-    return { ok: true, earnings: t.earnings, expenses: t.expenses, net: t.net, trips: t.trips };
+    return {
+      ok: true,
+      earnings: t.earnings,
+      expenses: t.expenses,
+      net: t.net,
+      trips: t.trips,
+      todayEarnings: t.earnings,
+      todayExpenses: t.expenses,
+      todayNet: t.net,
+      todayTrips: t.trips,
+    };
+  }
+  if (tool === 'navigate' || tool === 'open_screen' || tool === 'go_to') {
+    const target = String(params.screen || params.target || params.page || '').trim().toLowerCase();
+    if (/(home|dashboard|income|revenue|earning)/.test(target)) { startHome(); return { ok: true, screen: 'home' }; }
+    if (/(past|history|deliver)/.test(target)) { openPast(); return { ok: true, screen: 'past' }; }
+    if (/(setting|menu|profile|account)/.test(target)) { openSettingsMenu(); return { ok: true, screen: 'settings' }; }
+    if (/(chat|ask|assistant)/.test(target)) { openVeloceChat(); return { ok: true, screen: 'chat' }; }
+    if (/(ride|map|nav)/.test(target)) {
+      const dest = String(params.destination || hm.s?.ride?.to || '').trim();
+      if (dest) { startRide(dest); return { ok: true, screen: 'ride', destination: dest }; }
+      startHome();
+      return { ok: true, screen: 'home', note: 'no_destination' };
+    }
+    return { ok: false, error: `unknown_screen:${target}` };
   }
   if (tool === 'find_nearby') {
     const kind = String(params.kind || 'fuel').toLowerCase();
