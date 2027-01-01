@@ -56,12 +56,12 @@ app.disable('x-powered-by');
 // Tells the client which voice engine and optional browser map key to use. Never exposes server keys.
 app.get('/api/config', (_req, res) => {
   res.json({
-    sarvam: hasSarvamKey(),
-    ask: hasSarvamKey(),
-    translate: hasSarvamKey(),
+    sarvam: false,
+    ask: false,
+    translate: false,
     elevenlabs: hasElevenKey(),
     elevenAgent: hasElevenAgent(),
-    ttsProvider: hasElevenKey() ? 'elevenlabs' : (hasSarvamKey() ? 'sarvam' : 'browser'),
+    ttsProvider: hasElevenKey() ? 'elevenlabs' : 'browser',
     mapsBrowserKey: googleMapsBrowserKey() || null,
     googleRoutes: Boolean(googleRoutesKey()),
   });
