@@ -355,11 +355,10 @@ export async function speak(text, { lang } = {}) {
       if (!isCurrentSpeak(request)) return;
       if (err?.code === 'aborted') throw err;
       if (!isOffline()) ttsBroken = true;
-      // fall through to the browser voice
+      throw err;
     }
   }
-  if (!isCurrentSpeak(request)) return;
-  await browserSpeak(say, language, request);
+  // No browser/phone speechSynthesis fallback: keep text on screen silently.
 }
 
 // Replies already spoken in this visit play again without the network.

@@ -15,8 +15,8 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans:wght@500;600;700&family=Noto+Sans+Devanagari:wght@500;600;700&family=Noto+Sans+Bengali:wght@700&family=Noto+Sans+Tamil:wght@700&family=Noto+Sans+Telugu:wght@700&family=Noto+Sans+Kannada:wght@700&family=Noto+Sans+Malayalam:wght@700&family=Noto+Sans+Gujarati:wght@700&family=Noto+Sans+Gurmukhi:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="./css/veloce.css?v=69">
-  <link rel="stylesheet" href="./css/veloce2.css?v=69">
+  <link rel="stylesheet" href="./css/veloce.css?v=73">
+  <link rel="stylesheet" href="./css/veloce2.css?v=73">
 </head>
 
 <body>
@@ -276,22 +276,36 @@
       <!-- Main dashboard: 4 top cards + active trip & delivery trip navigation -->
       <div class="hm-hero" id="hm-hero">
         <div class="hm-bar">
-          <img src="./img/v2-mark.svg" alt="Veloce" class="hm-logo">
-          <div class="hm-bar-mid">
-            <h1 class="hm-hello" id="hm-hello"></h1>
-            <p class="hm-welcome" id="hm-welcome" hidden></p>
-            <p class="hm-state" id="hm-state" aria-live="polite"></p>
-            <p class="hm-q" id="hm-q"></p>
+          <div class="hm-brand-row">
+            <div class="hm-brand-lockup">
+              <img src="./img/v2-mark.svg" alt="" class="hm-logo">
+              <span>VELOCE</span>
+            </div>
+            <button type="button" class="hm-sostop" id="hm-sostop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.5H2zM12 10v5M12 17.6v.2" /></svg>SOS</button>
+          </div>
+          <div class="hm-greeting-row">
+            <span class="hm-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0" /></svg>
+              <i></i>
+            </span>
+            <div class="hm-bar-mid">
+              <h1 class="hm-hello" id="hm-hello"></h1>
+              <p class="hm-welcome" id="hm-welcome" hidden></p>
+              <p class="hm-state" id="hm-state" aria-live="polite"></p>
+              <p class="hm-q" id="hm-q"></p>
+            </div>
+            <button type="button" class="hm-greeting-voice" id="hm-orb" aria-label="Tap and speak">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
+            </button>
           </div>
           <button type="button" class="hm-live" id="hm-live" aria-label="Live location, temperature and time">
-            <span class="hm-live-dot" aria-hidden="true"></span>
+            <svg class="hm-live-pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
             <span class="hm-live-loc" id="hm-live-loc">Locating…</span>
             <span class="hm-live-sep">·</span>
             <span id="hm-live-temp">--°C</span>
             <span class="hm-live-sep">·</span>
             <span id="hm-live-time">--:--</span>
           </button>
-          <button type="button" class="hm-sostop" id="hm-sostop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.500H2zM12 10v5M12 17.600v.2" /></svg>SOS</button>
         </div>
 
         <button type="button" class="hm-wx-alert" id="hm-wx-alert" hidden aria-live="polite">
@@ -300,40 +314,27 @@
           <span class="hm-wx-x" id="hm-wx-x" aria-label="Dismiss">✕</span>
         </button>
 
-        <div class="hm-top-pills" aria-label="Quick navigation">
-          <button type="button" class="hm-top-pill" id="hm-top-past">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.7-6.2L3.5 8.3M3.5 3.5v4.8h4.8M12 7.5V12l3.2 2" /></svg>
-            <span data-p-title="7">Past deliveries</span>
-          </button>
-          <button type="button" class="hm-top-pill" id="hm-top-settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
-            <span data-p-title="4">Settings</span>
-          </button>
-          <button type="button" class="hm-top-pill hd-goal" id="hd-goal" aria-label="Edit daily target">
-            <svg class="hd-goal-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="13.5" r="8" fill="none" stroke="#FFA83C" stroke-width="2.3"/><circle cx="10.5" cy="13.5" r="3.6" fill="none" stroke="#FFDD9E" stroke-width="2.3"/><circle cx="10.5" cy="13.5" r="1.2" fill="#FFF6E7"/><path d="M10.5 13.5 21 2" stroke="#FFF6E7" stroke-width="2.2" stroke-linecap="round"/><path d="M21 2l-3.6 1.3M21 2l-1.1 3.7" stroke="#FFF6E7" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <b>₹800</b>
-          </button>
-        </div>
-
         <!-- Top 4 boxes: Chai Point, Delivery, Income, Start a Ride -->
         <div class="hd hd-grid" id="hm-opts">
           <div class="hd-stack">
-            <button type="button" class="hd-card hd-card-top" data-opt="chai">
-              <i class="hd-ico hd-ico-chai"><svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M5 9h11v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V9zM16 10h2a2.5 2.5 0 0 1 0 5h-2M8 5c0-1 .8-1.5.8-2.5M12 5c0-1 .8-1.5.8-2.5" />
-              </svg></i>
-              <span class="hd-txt">
-                <b data-cp="0">Chai Point</b>
-                <small>Community</small>
-              </span>
-            </button>
             <button type="button" class="hd-card hd-card-bot" data-opt="earn">
               <i class="hd-ico hd-ico-earn"><svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M7 5h10M7 9h10M15 20 7 9h2.5a4 4 0 0 0 0-8" />
               </svg></i>
               <span class="hd-txt">
                 <b id="hd-money">₹0</b>
-                <small><span data-p="5">Income</span> · <span id="hd-trips">0 trips</span></small>
+                <small>Today's Earnings</small>
+                <span id="hd-trips" hidden>0 trips</span>
+              </span>
+            </button>
+            <button type="button" class="hd-card hd-card-top" data-opt="chai">
+              <i class="hd-ico hd-ico-chai"><svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.8" /><circle cx="16.5" cy="9" r="2.2" />
+                <path d="M2.5 19a5.5 5.5 0 0 1 11 0M14 15a4.5 4.5 0 0 1 7.5 3" />
+              </svg></i>
+              <span class="hd-txt">
+                <b>Community</b>
+                <small>Connect &amp; Earn</small>
               </span>
             </button>
           </div>
@@ -354,8 +355,8 @@
                 <path d="M8.5 17h6l2.5-6h-4l-2 6M15 6h2.5l1 5" />
               </svg></i>
               <span class="hd-txt">
-                <b data-w="1">Start a ride</b>
-                <small id="hd-ride-sub">Navigate</small>
+                <b>Navigate</b>
+                <small id="hd-ride-sub">Plan your route</small>
               </span>
             </button>
           </div>
@@ -366,29 +367,45 @@
           <input type="file" id="htn-files" accept="image/*" multiple hidden>
           <div class="htn-active" id="htn-active"></div>
           <section class="htn-sheet htn-finance" id="htn-finance" aria-label="Income and profit">
-            <div class="htn-handle" aria-hidden="true"></div>
+            <div class="htn-fin-heading">
+              <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m5 10V4m5 16v-7m5 7H2" /></svg>Financial Overview</h2>
+              <div class="htn-fin-tools">
+                <button type="button" class="htn-fin-icon-btn" id="hm-top-past" aria-label="Past deliveries" title="Past deliveries">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.7-6.2L3.5 8.3M3.5 3.5v4.8h4.8M12 7.5V12l3.2 2" /></svg>
+                </button>
+                <button type="button" class="htn-fin-icon-btn" id="hd-goal" aria-label="Edit daily target" title="Edit daily target">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="13.5" r="8"/><circle cx="10.5" cy="13.5" r="3.6"/><path d="M10.5 13.5 21 2" /></svg>
+                </button>
+                <button type="button" class="htn-fin-view" id="htn-today-income">View Details <span aria-hidden="true">→</span></button>
+              </div>
+            </div>
             <div class="htn-fin-cards">
-              <button type="button" class="htn-fin-card htn-fin-income" id="htn-today-income">
-                <span class="htn-fin-ico" aria-hidden="true"><svg viewBox="0 0 24 24">
-                  <path d="M7 5h10M7 9h10M15 20 7 9h2.5a4 4 0 0 0 0-8" />
-                </svg></span>
-                <span class="htn-fin-info">
-                  <small>Income Earned Today</small>
+              <div class="htn-fin-card htn-fin-income">
+                <div class="htn-fin-summary">
+                  <div class="htn-fin-info">
+                  <small id="htn-inc-sub">Net earnings today</small>
                   <b id="htn-inc-amt">₹0</b>
-                  <span class="htn-fin-meta" id="htn-inc-sub">Net ₹0 · Spent ₹0 · 0 trips</span>
-                </span>
-                <span class="htn-fin-pill">Stats</span>
-              </button>
+                  </div>
+                  <svg class="htn-fin-spark" viewBox="0 0 120 48" aria-hidden="true">
+                    <defs><linearGradient id="htn-spark-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#F59A23" stop-opacity=".35"/><stop offset="1" stop-color="#F59A23" stop-opacity="0"/></linearGradient></defs>
+                    <path class="htn-spark-area" d="M2 41 C14 39 15 34 25 36 S39 39 49 30 S62 33 70 27 S83 29 91 18 S106 23 118 6 V48 H2Z"/>
+                    <path class="htn-spark-line" d="M2 41 C14 39 15 34 25 36 S39 39 49 30 S62 33 70 27 S83 29 91 18 S106 23 118 6"/>
+                  </svg>
+                </div>
+                <div class="htn-fin-stats">
+                  <span><small>Spent</small><b id="htn-inc-spent">₹0</b></span>
+                  <span><small>Completed Trips</small><b id="htn-inc-trips">0</b></span>
+                </div>
+              </div>
               <button type="button" class="htn-fin-card htn-fin-profit" id="htn-check-profit">
                 <span class="htn-fin-ico" aria-hidden="true"><svg viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M8 12.5 10.8 15 16 9.5" />
+                  <path d="M12 2.5 20 6v5.5c0 4.8-3.2 8-8 10-4.8-2-8-5.2-8-10V6z"/><path d="m8.5 12 2.2 2.2 4.8-5"/>
                 </svg></span>
                 <span class="htn-fin-info">
                   <b>Check Profit</b>
-                  <small>See if an order is worth petrol &amp; distance</small>
+                  <small>Know your real earnings &amp; fuel cost</small>
                 </span>
-                <span class="htn-fin-pill">Check</span>
+                <span class="htn-fin-arrow" aria-hidden="true">→</span>
               </button>
             </div>
           </section>
@@ -563,17 +580,12 @@
       </form>
     </section>
 
-    <!-- Toolbar (home and past deliveries). The big middle button is the voice button. -->
+    <!-- Home dashboard navigation -->
     <nav class="nv" id="toolbar" hidden>
-      <button type="button" class="nv-b" data-opt="home"><svg viewBox="0 0 24 24"><path d="M3 11.500 12 4l9 7.500M5.500 9.500V20h13V9.500M10 20v-5.500h4V20" /></svg><span data-p="0"></span></button>
-      <button type="button" class="nv-b" data-opt="near"><svg
-                viewBox="0 0 24 24">
-                <circle cx="12" cy="9.5" r="2.5" />
-                <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" />
-              </svg><span data-p="1"></span></button>
-      <button type="button" class="hm-orb" id="hm-orb" aria-label="Tap and speak"><span class="hm-orb-ring" aria-hidden="true"></span><i><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5" /></svg></i><span data-p="2"></span></button>
-      <button type="button" class="nv-b" data-opt="past"><svg viewBox="0 0 24 24"><path d="M3.500 12a8.500 8.500 0 1 0 2.700-6.200L3.500 8.300M3.500 3.500v4.800h4.800M12 7.500V12l3.200 2" /></svg><span data-p="3"></span></button>
-      <button type="button" class="nv-b" data-opt="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.200" /><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M5.300 18.700l2.100-2.100M16.600 7.400l2.100-2.100" /></svg><span data-p="4"></span></button>
+      <button type="button" class="nv-b on" data-opt="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5.5h4V20" /></svg><span>Home</span></button>
+      <button type="button" class="nv-b" data-opt="del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5 12 12l9-4.5M12 12v9" /></svg><span>Orders</span></button>
+      <button type="button" class="nv-b" data-opt="earn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10M7 9h10M15 20 7 9h2.5a4 4 0 0 0 0-8" /></svg><span>Earnings</span></button>
+      <button type="button" class="nv-b" data-opt="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M4 21a8 8 0 0 1 16 0" /></svg><span>Profile</span></button>
     </nav>
 
     <section id="income" class="screen" aria-labelledby="inc-title">
@@ -732,7 +744,7 @@
     <div class="home-loading-track" aria-hidden="true"><span></span></div>
   </div>
 </div>
-<script type="module" src="./js/app.js?v=69"></script>
+<script type="module" src="./js/app.js?v=73"></script>
 </body>
 
 </html>

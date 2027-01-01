@@ -112,11 +112,10 @@ document.addEventListener('pointerdown', unlockVoice, { capture: true });
 document.addEventListener('keydown', unlockVoice, { capture: true });
 
 // ---------- Dark / Light Mode Theme ----------
-// Light by default for everyone. Dark only when the rider picks it (toggle or Settings).
-// A new key: earlier versions auto-saved 'dark' from the phone's setting, which must not stick.
+// Match the obsidian dashboard by default while preserving an explicit theme choice.
 const THEME_KEY = 'veloce_theme_choice';
 function getTheme() {
-  try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
+  try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
 }
 
 function setTheme(theme, chosen = true) {
@@ -242,23 +241,17 @@ async function talk(text, lang) {
   try {
     const cfg = await getVoiceConfig();
     if (mine !== talkSeq) return;
-    // Server TTS first when online (natural ElevenLabs -> Sarvam backup; avoids robotic phone TTS)
-    if ((cfg.elevenlabs || cfg.sarvam) && navigator.onLine !== false) {
+    // Server TTS only (ElevenLabs synced to Agent voice); no phone/browser voice fallback
+    if (cfg.elevenlabs && navigator.onLine !== false) {
       try {
         await speak(clean, { lang });
-        voiceInfo.engine = cfg.elevenlabs ? 'ElevenLabs' : 'Sarvam';
+        voiceInfo.engine = 'ElevenLabs';
         return;
       } catch (e) {
         if (e?.code === 'aborted' || mine !== talkSeq) return;
       }
     }
-    // Phone voice / online voice only when offline or server voice fails
-    if (mine !== talkSeq) return;
-    if (await deviceSpeak(clean, lang, mine)) {
-      if (mine !== talkSeq) return;
-      voiceInfo.engine = 'phone voice'; return;
-    }
-    if (mine === talkSeq && navigator.onLine !== false) { voiceInfo.engine = 'online voice'; await onlineSay(clean, lang); }
+    voiceInfo.engine = 'text only';
   } catch { /* the words are on screen */ } finally {
     speakingNow = Math.max(0, speakingNow - 1);
     if (mine === talkSeq) speakingNow = 0;
@@ -268,7 +261,16 @@ async function talk(text, lang) {
 
 function show(id) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
-  $('toolbar').hidden = true;
+  const toolbar = $('toolbar');
+  toolbar.hidden = id !== 'home';
+  if (id === 'home') {
+    toolbar.querySelectorAll('.nv-b').forEach((item) => {
+      const active = item.dataset.opt === 'home';
+      item.classList.toggle('on', active);
+      if (active) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    });
+  }
   $('app').classList.remove('has-nav');
 }
 
@@ -736,7 +738,7 @@ function sendCheckin(extra = {}) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?v=69').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=73').then((reg) => {
     reg.update();
   }).catch(() => { });
 }
@@ -804,6 +806,11 @@ function startProfile(settings = {}) {
   pf.age = settings.age ? String(settings.age) : '';
   pf.step = 0;
   show('profile');
+  if (!isVeloceAgentActive() && !agentConnecting) {
+    startGlobalAgent('User is starting profile setup (step 1 of 3: Language, then Name, then Age). Guide them warmly step by step and keep each reply to 1 short sentence.');
+  } else {
+    syncProfileContextToAgent();
+  }
   renderStep(true);
 }
 
@@ -2726,7 +2733,7 @@ function renderMenu() {
   const cpEl = document.querySelector('#hm-opts [data-cp]');
   if (cpEl) cpEl.textContent = chaiPointLabel(pf.lang);
   const rideSub = $('hd-ride-sub');
-  if (rideSub) rideSub.textContent = hm.s.ride?.to || 'Navigate';
+  if (rideSub) rideSub.textContent = hm.s.ride?.to || 'Plan your route';
   showLeft();
   $('hm-q').textContent = wT(0);
   renderHomeTripNav();
@@ -2736,12 +2743,13 @@ function renderMenu() {
 function updateHomeFinance(t = hm.today || { earnings: 0, expenses: 0, net: 0, trips: 0 }) {
   const amt = $('htn-inc-amt');
   const sub = $('htn-inc-sub');
-  if (amt) amt.textContent = inr(t.earnings || 0);
-  if (sub) {
-    const nTrips = t.trips || 0;
-    const netText = t.net < 0 ? `−${inr(Math.abs(t.net))}` : inr(t.net || 0);
-    sub.textContent = `Net ${netText} · Spent ${inr(t.expenses || 0)} · ${nTrips} ${nTrips === 1 ? 'trip' : 'trips'}`;
-  }
+  const spent = $('htn-inc-spent');
+  const trips = $('htn-inc-trips');
+  const net = Number.isFinite(Number(t.net)) ? Number(t.net) : Number(t.earnings) || 0;
+  if (amt) amt.textContent = inr(net);
+  if (sub) sub.textContent = 'Net earnings today';
+  if (spent) spent.textContent = inr(t.expenses || 0);
+  if (trips) trips.textContent = String(t.trips || 0);
 }
 function buildRouteTimeline(pct = 42) {
   const wrap = el('div', 'htn-progress');
@@ -2768,6 +2776,7 @@ function renderHomeTripNav() {
   const prevStop = activeIdx > 0 ? list[activeIdx - 1] : null;
 
   activeBox.innerHTML = '';
+  activeBox.classList.toggle('is-empty', !stop && !ride);
   if (stop) {
     const head = el('div', 'htn-act-head');
     const hLeft = el('div', '');
@@ -2845,15 +2854,22 @@ function renderHomeTripNav() {
   } else {
     const head = el('div', 'htn-act-head');
     const hLeft = el('div', '');
-    hLeft.append(el('h3', 'htn-act-title', 'Active Trip'), el('span', 'htn-act-id', 'No active delivery'));
-    head.append(hLeft, btn('htn-status-btn', 'Start Ride', () => askDestination()));
-    const msg = el('p', 'htn-empty-msg', 'Add order screenshots or say a drop address to navigate your delivery trip.');
+    hLeft.append(
+      el('span', 'htn-empty-label', 'ACTIVE TRIP'),
+      el('h3', 'htn-empty-title', 'Ready for your next delivery?'),
+    );
+    head.append(hLeft, el('span', 'htn-idle-pill', 'Idle'));
+    const msg = el('p', 'htn-empty-msg', 'Add an order or use voice input to get started.');
+    const startBtn = btn('htn-start-riding', '▶  Start Riding  →', () => askDestination());
     const foot = el('div', 'htn-act-foot');
     foot.append(
-      btn('htn-mini-btn primary', '📷 Add Orders', () => $('htn-files')?.click()),
-      btn('htn-mini-btn', '+ Voice Drop', () => askDelivery()),
+      btn('htn-mini-btn', '+  Add Orders', () => $('htn-files')?.click()),
+      btn('htn-mini-btn', '🎙  Voice Drop', () => askDelivery()),
     );
-    activeBox.append(head, msg, foot);
+    const riderArt = el('img', 'htn-rider-art');
+    riderArt.src = './img/v2-home-rider.webp';
+    riderArt.alt = '';
+    activeBox.append(head, msg, riderArt, startBtn, foot);
   }
 }
 
@@ -3012,6 +3028,14 @@ document.querySelectorAll('#hm-opts [data-opt], #toolbar [data-opt]').forEach((b
   const o = b.dataset.opt;
   if (b.closest('#hm-opts')) {
     document.querySelectorAll('#hm-opts .hd-card').forEach((item) => item.classList.toggle('is-active', item === b));
+  }
+  if (b.closest('#toolbar')) {
+    document.querySelectorAll('#toolbar .nv-b').forEach((item) => {
+      const active = item === b;
+      item.classList.toggle('on', active);
+      if (active) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    });
   }
   if (speakingNow > 0) interruptSpeech(); // a new menu stops the last menu's voice
   if (o === 'past') { openPast(); return; }
